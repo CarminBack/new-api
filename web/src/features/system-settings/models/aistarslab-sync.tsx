@@ -182,9 +182,12 @@ export function AistarsLabSync(props: { yeepay?: boolean }) {
         })) {
           const entry = caps[key]
           if (entry !== undefined) {
-            parts.push(
-              `${label}: ${Array.isArray(entry) ? entry.join(' / ') : String(entry)}`
-            )
+            const formatted = Array.isArray(entry)
+              ? entry
+                  .map((v) => (key === 'modes' ? t(String(v)) : String(v)))
+                  .join(' / ')
+              : String(entry)
+            parts.push(`${label}: ${formatted}`)
           }
         }
         return parts.join('; ')
@@ -230,8 +233,8 @@ export function AistarsLabSync(props: { yeepay?: boolean }) {
         key: `mode-${item.model}`,
         type: t('Billing mode'),
         model: item.model,
-        oldValue: value(item.old),
-        newValue: value(item.new),
+        oldValue: item.old ? t(item.old) : t('Not set'),
+        newValue: item.new ? t(item.new) : t('Not set'),
       })),
       ...(result.price_changes ?? []).map((item) => ({
         key: `price-${item.model}`,

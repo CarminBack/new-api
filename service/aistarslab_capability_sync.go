@@ -40,28 +40,28 @@ func buildAistarsLabSyncedPlugin(models []AistarsLabSeedanceModel) (*model.TaskP
 	names := make([]string, 0, len(models))
 	for _, item := range models {
 		if item.Price < 0 || math.IsNaN(item.Price) || math.IsInf(item.Price, 0) {
-			return nil, nil, fmt.Errorf("invalid upstream price for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("模型 %s 的上游价格无效", item.PublicModel)
 		}
 		if item.PublicModel == "" || item.Quality == "" || item.InputImagesMax < 0 || item.InputVideosMax < 0 || item.InputAudiosMax < 0 {
-			return nil, nil, fmt.Errorf("invalid capabilities for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("模型 %s 的能力参数无效", item.PublicModel)
 		}
 		for _, mode := range item.Modes {
 			if !slices.Contains([]string{"text2video", "image2video", "frames2video", "first-frame-to-video"}, mode) {
-				return nil, nil, fmt.Errorf("unsupported upstream mode %q for %s", mode, item.PublicModel)
+				return nil, nil, fmt.Errorf("模型 %s 包含不支持的上游模式 %q", item.PublicModel, mode)
 			}
 		}
 		if len(item.Modes) == 0 || len(item.AspectRatios) == 0 {
-			return nil, nil, fmt.Errorf("upstream omitted modes or aspect ratios for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("上游未返回模型 %s 的生成模式或宽高比", item.PublicModel)
 		}
 		minSec, maxSec := item.DurationMin, item.DurationMax
 		steps := slices.Clone(item.DurationOptions)
 		if (minSec == nil || maxSec == nil) && len(steps) == 0 {
-			return nil, nil, fmt.Errorf("upstream omitted duration constraints for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("上游未返回模型 %s 的时长约束", item.PublicModel)
 		}
 		if len(steps) > 0 {
 			for _, value := range steps {
 				if (minSec != nil && value < *minSec) || (maxSec != nil && value > *maxSec) {
-					return nil, nil, fmt.Errorf("upstream duration options conflict with range for %s", item.PublicModel)
+					return nil, nil, fmt.Errorf("模型 %s 的时长选项与范围冲突", item.PublicModel)
 				}
 			}
 			slices.Sort(steps)
@@ -70,11 +70,11 @@ func buildAistarsLabSyncedPlugin(models []AistarsLabSeedanceModel) (*model.TaskP
 		}
 		for _, value := range []*int{minSec, maxSec} {
 			if value != nil && (*value < 1 || *value > constant.MaxTaskDurationSeconds) {
-				return nil, nil, fmt.Errorf("invalid upstream duration for %s", item.PublicModel)
+				return nil, nil, fmt.Errorf("模型 %s 的上游时长参数无效", item.PublicModel)
 			}
 		}
 		if minSec != nil && maxSec != nil && *minSec > *maxSec {
-			return nil, nil, fmt.Errorf("invalid upstream duration range for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("模型 %s 的上游时长范围无效", item.PublicModel)
 		}
 		modes := slices.Clone(item.Modes)
 		resolution := item.Quality
@@ -95,7 +95,7 @@ func buildAistarsLabSyncedPlugin(models []AistarsLabSeedanceModel) (*model.TaskP
 	start := strings.Index(source, "const MODELS = [")
 	end := strings.Index(source, "\n];")
 	if start < 0 || end < start || strings.Count(source, "const SYNCED_MODELS = {};") != 1 {
-		return nil, nil, fmt.Errorf("AistarsLab plugin template changed")
+		return nil, nil, fmt.Errorf("AistarsLab 插件模板已变更")
 	}
 	source = source[:start] + "const MODELS = " + string(namesJSON) + ";" + source[end+3:]
 	source = strings.Replace(source, "const SYNCED_MODELS = {};", "const SYNCED_MODELS = "+string(encoded)+";", 1)
@@ -110,7 +110,7 @@ func buildAistarsLabSyncedPlugin(models []AistarsLabSeedanceModel) (*model.TaskP
 	for _, item := range models {
 		schema, _ := loaded.Meta.UsageForModel(item.PublicModel)
 		if !billing_setting.TaskExprCompatible(item.BillingExpression, schema) {
-			return nil, nil, fmt.Errorf("invalid upstream billing expression for %s", item.PublicModel)
+			return nil, nil, fmt.Errorf("模型 %s 的上游计费表达式无效", item.PublicModel)
 		}
 	}
 	if err := jsplugin.PreflightRoutingConflict(jsplugin.DefaultRegistry.Generation(), loaded); err != nil {

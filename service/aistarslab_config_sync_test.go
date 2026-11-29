@@ -167,15 +167,15 @@ func TestSyncAistarsLabConfigDryRun(t *testing.T) {
 	assert.Zero(t, pluginCount, "preview must not persist an override")
 	apply := AistarsLabSyncRequest{ChannelID: 99999, ConfigURL: server.URL, CreditRate: 100, MarkupRate: 1.3}
 	_, err = SyncAistarsLabConfig(t.Context(), apply)
-	require.ErrorContains(t, err, "preview again")
+	require.ErrorContains(t, err, "重新预览")
 	apply.PreviewToken = result.PreviewToken
 	apply.MarkupRate = 1.5
 	_, err = SyncAistarsLabConfig(t.Context(), apply)
-	require.ErrorContains(t, err, "preview again")
+	require.ErrorContains(t, err, "重新预览")
 	apply.MarkupRate = 1.3
 	require.NoError(t, db.Model(channel).Update("models", "manual-model").Error)
 	_, err = SyncAistarsLabConfig(t.Context(), apply)
-	require.ErrorContains(t, err, "preview again")
+	require.ErrorContains(t, err, "重新预览")
 	require.NoError(t, db.First(channel, 99999).Error)
 	assert.Equal(t, "manual-model", channel.Models)
 }
@@ -239,7 +239,7 @@ func TestAistarsLabApplyPersistsEffectivePricing(t *testing.T) {
 				if index == 0 {
 					configs[0].Models[0].Duration.Min = common.GetPointer(5)
 					_, err = SyncAistarsLabConfig(t.Context(), request)
-					require.ErrorContains(t, err, "preview again")
+					require.ErrorContains(t, err, "重新预览")
 					configs[0].Models[0].Duration.Min = common.GetPointer(4)
 					require.NoError(t, db.Callback().Create().Before("gorm:create").Register("aistars_fail_abilities", func(tx *gorm.DB) {
 						if tx.Statement.Table == "abilities" {

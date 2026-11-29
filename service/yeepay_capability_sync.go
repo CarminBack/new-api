@@ -27,32 +27,34 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		return nil, nil, nil, nil, originalErr
 	}
 	if len(catalog) == 0 {
-		return nil, nil, nil, nil, errors.New("empty Yeepay catalog")
+		return nil, nil, nil, nil, errors.New("Yeepay 上游模型目录为空")
 	}
 	// Keep legacy declarations for pinned historical tasks and retired models.
 	start := strings.Index(source, "const ROWS = ")
 	if start < 0 {
-		return nil, nil, nil, nil, errors.New("Yeepay plugin template changed; manual adaptation is required")
+		return nil, nil, nil, nil, errors.New("Yeepay 插件模板已变更，需要人工适配")
 	}
 	end := strings.Index(source[start:], ";")
 	if end < 0 {
-		return nil, nil, nil, nil, errors.New("invalid Yeepay row table")
+		return nil, nil, nil, nil, errors.New("Yeepay 插件模型表格式无效")
 	}
 	end += start
 	var rows [][]any
 	if err := common.UnmarshalJsonStr(source[start+len("const ROWS = "):end], &rows); err != nil {
-		return nil, nil, nil, nil, errors.New("Yeepay plugin row table is not plain JSON; manual review is required")
+		return nil, nil, nil, nil, errors.New("Yeepay 插件模型表不是合法 JSON，需要人工核对")
 	}
 	indexes := map[string]int{}
+	indexesLower := map[string]int{}
 	for i, r := range rows {
 		if len(r) != 10 {
-			return nil, nil, nil, nil, errors.New("Yeepay plugin row layout changed")
+			return nil, nil, nil, nil, errors.New("Yeepay 插件模型表列结构已变更")
 		}
 		name, ok := r[0].(string)
 		if !ok {
-			return nil, nil, nil, nil, errors.New("invalid stored model row")
+			return nil, nil, nil, nil, errors.New("插件中存在无效的历史模型行")
 		}
 		indexes[name] = i
+		indexesLower[strings.ToLower(name)] = i
 	}
 	capsMap := map[string]jsplugin.VideoCapabilities{}
 	wireResolutions := map[string]map[string]string{}
@@ -61,7 +63,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		tail := source[at+len(wirePrefix):]
 		end := strings.Index(tail, ";")
 		if end < 0 {
-			return nil, nil, nil, nil, errors.New("invalid stored resolution adapter")
+			return nil, nil, nil, nil, errors.New("插件中的分辨率映射配置无效")
 		}
 		if err := common.UnmarshalJsonStr(tail[:end], &wireResolutions); err != nil {
 			return nil, nil, nil, nil, err
@@ -70,6 +72,25 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 	var warnings []string
 	var models []AistarsLabSeedanceModel
 	seen := map[string]bool{}
+	seenLower := map[string]string{}
+	foreignPluginModels := map[string]struct {
+		plugin string
+		model  string
+	}{}
+	if gen := jsplugin.DefaultRegistry.Generation(); gen != nil {
+		for _, other := range gen.Plugins() {
+			if other == nil || other.Meta.Key == "yeepay" {
+				continue
+			}
+			for _, m := range other.Meta.Models {
+				foreignPluginModels[strings.ToLower(m)] = struct {
+					plugin string
+					model  string
+				}{plugin: other.Meta.Key, model: m}
+			}
+		}
+	}
+	catalog = slices.Clone(catalog)
 	slices.SortFunc(catalog, func(a, b yeepayCatalogModel) int { return strings.Compare(a.ID, b.ID) })
 	for _, item := range catalog {
 		if item.CapabilityType != "video" {
@@ -77,25 +98,35 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		}
 		name := item.ID
 		if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, ",\r\n") || seen[name] {
-			return nil, nil, nil, nil, errors.New("invalid or duplicate Yeepay model name")
+			return nil, nil, nil, nil, errors.New("Yeepay 模型名称无效或重复")
 		}
 		seen[name] = true
+		lowerName := strings.ToLower(name)
+		if first, exists := seenLower[lowerName]; exists {
+			warnings = append(warnings, fmt.Sprintf("%s: 与 %s 仅大小写不同，已跳过以避免模型名冲突", name, first))
+			continue
+		}
+		if conflict, exists := foreignPluginModels[lowerName]; exists {
+			warnings = append(warnings, fmt.Sprintf("%s: 与插件 %s 的模型 %s 冲突，已跳过", name, conflict.plugin, conflict.model))
+			continue
+		}
+		seenLower[lowerName] = name
 		c, p := item.Capabilities, item.Pricing
 		if p.Currency != "credits" || (p.Mode != "per_request" && p.Mode != "per_generated_second") {
-			return nil, nil, nil, nil, fmt.Errorf("%s: unsupported pricing currency or mode; manual adaptation required", name)
+			return nil, nil, nil, nil, fmt.Errorf("%s: 不支持的计费币种或计费模式，需要人工适配", name)
 		}
 		for _, v := range []*float64{p.Tokens, p.VideoTokens} {
 			if v != nil && *v != 0 {
-				return nil, nil, nil, nil, fmt.Errorf("%s: token pricing needs manual adaptation", name)
+				return nil, nil, nil, nil, fmt.Errorf("%s: Token 计费模式需要人工适配", name)
 			}
 		}
 		if c.MinSeconds == nil || c.MaxSeconds == nil || *c.MinSeconds < 1 || *c.MaxSeconds > constant.MaxTaskDurationSeconds || *c.MinSeconds > *c.MaxSeconds || len(c.DurationOptions) == 0 {
-			return nil, nil, nil, nil, fmt.Errorf("%s: missing duration constraints", name)
+			return nil, nil, nil, nil, fmt.Errorf("%s: 缺少有效的时长约束参数", name)
 		}
 		steps := slices.Clone(c.DurationOptions)
 		slices.Sort(steps)
 		if len(slices.Compact(slices.Clone(steps))) != len(steps) || steps[0] != *c.MinSeconds || steps[len(steps)-1] != *c.MaxSeconds {
-			return nil, nil, nil, nil, fmt.Errorf("%s: inconsistent duration options", name)
+			return nil, nil, nil, nil, fmt.Errorf("%s: 时长选项与最小/最大时长范围不一致", name)
 		}
 		caps := jsplugin.VideoCapabilities{RequestFormat: "unified_video_v1", MinSeconds: c.MinSeconds, MaxSeconds: c.MaxSeconds, SecondsSteps: steps, Resolutions: slices.Clone(c.Resolutions)}
 		wireResolutions[name] = map[string]string{}
@@ -113,9 +144,10 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 			if yeepayRatioPattern.MatchString(r) {
 				caps.Ratios = append(caps.Ratios, r)
 			} else {
-				warnings = append(warnings, name+": auto/adaptive or unknown aspect ratio omitted")
+				warnings = append(warnings, name+": 已忽略自动/自适应或未知宽高比（"+r+"）")
 			}
 		}
+		refTypeLabel := map[string]string{"image": "图片", "audio": "音频", "video": "视频"}
 		for _, pair := range []struct {
 			typ string
 			raw *int
@@ -123,7 +155,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		}{{"image", c.MaxImages, &caps.MaxImages}, {"audio", c.MaxAudios, &caps.MaxAudios}, {"video", c.MaxVideos, &caps.MaxVideos}} {
 			supported, ok := c.Support[pair.typ]
 			if !ok {
-				return nil, nil, nil, nil, fmt.Errorf("%s: missing reference support flag", name)
+				return nil, nil, nil, nil, fmt.Errorf("%s: 缺少 %s 参考能力标记", name, refTypeLabel[pair.typ])
 			}
 			if !supported {
 				zero := 0
@@ -131,21 +163,21 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 				continue
 			}
 			if pair.raw == nil || *pair.raw == 99999 {
-				warnings = append(warnings, name+": "+pair.typ+" reference maximum is unknown")
+				warnings = append(warnings, name+": "+refTypeLabel[pair.typ]+"参考数量上限未知，已按不限制处理")
 				continue
 			}
 			if *pair.raw < 0 {
-				return nil, nil, nil, nil, fmt.Errorf("%s: invalid reference maximum", name)
+				return nil, nil, nil, nil, fmt.Errorf("%s: %s参考数量上限无效", name, refTypeLabel[pair.typ])
 			}
 			*pair.dst = pair.raw
 		}
 		frames := slices.Contains(c.Materials, "first_frame") && slices.Contains(c.Materials, "last_frame")
 		if slices.Contains(c.Materials, "first_frame") != slices.Contains(c.Materials, "last_frame") {
-			return nil, nil, nil, nil, fmt.Errorf("%s: first-frame-only mode requires manual adaptation", name)
+			return nil, nil, nil, nil, fmt.Errorf("%s: 仅支持首帧模式，需要人工适配", name)
 		}
 		caps.Frames = &frames
 		if len(c.VideoModes) > 0 {
-			warnings = append(warnings, name+": only ordinary reference video is adapted; edit/extend are not enabled")
+			warnings = append(warnings, name+": 仅适配普通参考视频，暂未启用编辑/续写模式")
 		}
 		capsMap[name] = caps
 		unit := "request"
@@ -168,44 +200,49 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 			}
 			expression = fmt.Sprintf(`u("video_input") == "video" ? tier("with_video", u("seconds") * %s) : %s`, withPrice, expression)
 		}
-		referenceBilling := p.Reference != nil && *p.Reference != 0
-		if referenceBilling {
-			if p.Mode != "per_generated_second" || p.ReferenceBilling != "separate_seconds" {
-				return nil, nil, nil, nil, fmt.Errorf("%s: inconsistent reference-second pricing; manual review required", name)
-			}
-			referencePrice, err := yeepaySalePrice(p.Reference, request)
-			if err != nil {
-				return nil, nil, nil, nil, fmt.Errorf("%s: %w", name, err)
-			}
-			output := fmt.Sprintf(`u("seconds") * %s`, price)
-			if p.WithVideo != nil && *p.WithVideo != 0 {
-				withPrice, err := yeepaySalePrice(p.WithVideo, request)
-				if err != nil {
-					return nil, nil, nil, nil, err
+		referenceBilling := false
+		if p.Reference != nil && *p.Reference != 0 {
+			if !c.Support["video"] {
+				warnings = append(warnings, name+": 已禁用参考视频，参考视频按秒单价不生效")
+			} else {
+				if p.Mode != "per_generated_second" || p.ReferenceBilling != "separate_seconds" {
+					return nil, nil, nil, nil, fmt.Errorf("%s: 参考视频按秒计费配置不一致，需要人工核对", name)
 				}
-				output = fmt.Sprintf(`(u("video_input") == "video" ? u("seconds") * %s : u("seconds") * %s)`, withPrice, price)
-			}
-			expression = fmt.Sprintf(`tier("base", %s + u("reference_seconds") * %s)`, output, referencePrice)
-			if c.Support["video"] {
+				referenceBilling = true
+				referencePrice, err := yeepaySalePrice(p.Reference, request)
+				if err != nil {
+					return nil, nil, nil, nil, fmt.Errorf("%s: %w", name, err)
+				}
+				output := fmt.Sprintf(`u("seconds") * %s`, price)
+				if p.WithVideo != nil && *p.WithVideo != 0 {
+					withPrice, err := yeepaySalePrice(p.WithVideo, request)
+					if err != nil {
+						return nil, nil, nil, nil, err
+					}
+					output = fmt.Sprintf(`(u("video_input") == "video" ? u("seconds") * %s : u("seconds") * %s)`, withPrice, price)
+				}
+				expression = fmt.Sprintf(`tier("base", %s + u("reference_seconds") * %s)`, output, referencePrice)
 				required := true
 				caps.ReferenceDurationRequired = &required
-			} else {
-				warnings = append(warnings, name+": reference video is explicitly disabled; reference-second price is not exercisable")
+				capsMap[name] = caps
 			}
-			capsMap[name] = caps
 		}
 		row := []any{name, caps.Resolutions, *caps.MinSeconds, *caps.MaxSeconds, steps, caps.MaxImages, caps.MaxAudios, caps.MaxVideos, unit, referenceBilling}
 		if i, ok := indexes[name]; ok {
 			rows[i] = row
+		} else if i, ok := indexesLower[lowerName]; ok {
+			rows[i] = row
+			indexes[name] = i
 		} else {
 			indexes[name] = len(rows)
+			indexesLower[lowerName] = len(rows)
 			rows = append(rows, row)
 		}
 		numericPrice, _ := strconv.ParseFloat(price, 64)
 		models = append(models, AistarsLabSeedanceModel{Price: numericPrice, PublicModel: name, UpstreamModel: name, BillingUnit: p.Mode, BillingExpression: expression, DurationMin: caps.MinSeconds, DurationMax: caps.MaxSeconds, DurationOptions: steps})
 	}
 	if len(models) == 0 {
-		return nil, nil, nil, nil, errors.New("no supported Yeepay video models")
+		return nil, nil, nil, nil, errors.New("没有受支持的 Yeepay 视频模型")
 	}
 	encoded, err := common.Marshal(rows)
 	if err != nil {
@@ -218,7 +255,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		a := strings.Index(source, yeepaySyncStart)
 		b := strings.Index(source[a:], yeepaySyncEnd)
 		if b < 0 {
-			return nil, nil, nil, nil, errors.New("incomplete generated Yeepay section")
+			return nil, nil, nil, nil, errors.New("Yeepay 插件中自动生成的代码区块不完整")
 		}
 		source = source[:a] + source[a+b+len(yeepaySyncEnd):]
 	}
@@ -239,7 +276,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 	}
 	anchor := "const UNIT_PRICE = "
 	if strings.Count(source, anchor) != 1 || strings.Count(source, "  if (references.length) body.references = references;") != 1 {
-		return nil, nil, nil, nil, errors.New("Yeepay plugin template changed; review manual edits")
+		return nil, nil, nil, nil, errors.New("Yeepay 插件模板已变更，请核对手动修改内容")
 	}
 	source = strings.Replace(source, anchor, yeepaySyncStart+"const YEEPAY_SYNC_CAPS = "+string(capsJSON)+";\n"+wirePrefix+string(wireJSON)+";\nObject.assign(CAPABILITIES, YEEPAY_SYNC_CAPS);\n"+yeepaySyncEnd+anchor, 1)
 	validation := `  const caps = YEEPAY_SYNC_CAPS[body.model];
@@ -266,7 +303,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 	source = strings.Replace(source, "  ],\n  protocols:", "  ].filter(function (profile) { return profile.models.length > 0; }),\n  protocols:", 1)
 	versionPattern := regexp.MustCompile(`version: "[^"]+"`)
 	if len(versionPattern.FindAllString(source, -1)) != 1 {
-		return nil, nil, nil, nil, errors.New("ambiguous plugin version")
+		return nil, nil, nil, nil, errors.New("Yeepay 插件版本号声明不唯一")
 	}
 	source = versionPattern.ReplaceAllString(source, `version: "1.0.3"`)
 	digest := sha256.Sum256([]byte(source))
@@ -274,12 +311,12 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 	source = versionPattern.ReplaceAllString(source, `version: "`+version+`"`)
 	loaded, err := jsplugin.NewRegistry().Register(source, jsplugin.Options{})
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("generated Yeepay plugin rejected: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("生成的 Yeepay 插件校验未通过: %w", err)
 	}
 	for _, item := range models {
 		schema, _ := loaded.Meta.UsageForModel(item.PublicModel)
 		if err = billing_setting.SmokeTestTaskExpr(item.BillingExpression, schema); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("%s: invalid generated price expression", item.PublicModel)
+			return nil, nil, nil, nil, fmt.Errorf("%s: 生成的计费表达式无效", item.PublicModel)
 		}
 	}
 	if err = jsplugin.PreflightRoutingConflict(jsplugin.DefaultRegistry.Generation(), loaded); err != nil {

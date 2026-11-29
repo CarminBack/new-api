@@ -16,7 +16,7 @@ func SyncAistarsLabConfig(c *gin.Context) {
 	var request service.AistarsLabSyncRequest
 	if c.Request.Body != nil {
 		if err := common.DecodeJson(c.Request.Body, &request); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid request"})
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "请求参数无效"})
 			return
 		}
 	}
@@ -27,12 +27,12 @@ func SyncAistarsLabConfig(c *gin.Context) {
 	}
 	if !request.DryRun {
 		if err := syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "configuration saved, but plugin publication failed; check runtime status before retrying"})
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但插件发布失败，请检查插件运行状态后再试"})
 			return
 		}
 		plugin, ok := jsplugin.DefaultRegistry.Get("aistarslab")
 		if !ok || plugin.Meta.Version != result.PluginVersion {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "configuration saved, but the expected AistarsLab plugin is not active; inspect plugin runtime status"})
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但预期的 AistarsLab 插件未激活，请检查插件运行状态"})
 			return
 		}
 	}
@@ -46,7 +46,7 @@ func SyncYeepayConfig(c *gin.Context) {
 	var request service.YeepaySyncRequest
 	if c.Request.Body != nil {
 		if err := common.DecodeJson(c.Request.Body, &request); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid request"})
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "请求参数无效"})
 			return
 		}
 	}
@@ -57,12 +57,12 @@ func SyncYeepayConfig(c *gin.Context) {
 	}
 	if !request.DryRun {
 		if err := syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "configuration saved, but plugin publication failed; check runtime status before retrying"})
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但插件发布失败，请检查插件运行状态后再试"})
 			return
 		}
 		plugin, ok := jsplugin.DefaultRegistry.Get("yeepay")
 		if !ok || plugin.Meta.Version != result.PluginVersion {
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "configuration saved, but the expected Yeepay plugin is not active; inspect plugin runtime status"})
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但预期的 Yeepay 插件未激活，请检查插件运行状态"})
 			return
 		}
 	}

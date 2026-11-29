@@ -34,7 +34,7 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 		optionKey = "AistarsLabMarkupRate"
 	}
 	if optionKey != "AistarsLabMarkupRate" && optionKey != "YeepaySyncSettings" {
-		return errors.New("unsupported sync settings option")
+		return errors.New("不支持的同步配置项")
 	}
 	var yeepayBackup string
 	err := mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
@@ -43,13 +43,13 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 			return err
 		}
 		if channel.Type != sync.Channel.Type || !channel.GetSetting().BindsTaskPlugin(sync.Plugin.Key) || channel.Models != sync.Channel.Models || channel.GetModelMapping() != sync.Channel.GetModelMapping() {
-			return errors.New("channel changed; preview again")
+			return errors.New("渠道模型或映射已变化，请重新预览后再应用")
 		}
 		if sync.SettingsOptionKey == "YeepaySyncSettings" {
 			before, _ := common.Marshal([]any{sync.Channel.Key, sync.Channel.BaseURL, sync.Channel.Setting, sync.Channel.OtherSettings, sync.Channel.Status, sync.Channel.Group})
 			after, _ := common.Marshal([]any{channel.Key, channel.BaseURL, channel.Setting, channel.OtherSettings, channel.Status, channel.Group})
 			if string(before) != string(after) {
-				return errors.New("channel settings changed; preview again")
+				return errors.New("渠道设置已变化，请重新预览后再应用")
 			}
 		}
 		var incumbent TaskPlugin
@@ -58,14 +58,14 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 			return err
 		}
 		if incumbent.Id != 0 && !incumbent.Enabled {
-			return errors.New("task plugin is disabled; enable it before synchronization")
+			return errors.New("任务插件已禁用，请先启用后再同步")
 		}
 		if incumbent.SourceHash != sync.ExpectedPluginHash {
-			return errors.New("plugin changed; preview again")
+			return errors.New("插件源码已变化，请重新预览后再应用")
 		}
 		for name, version := range sync.ExpectedPricingVersions {
 			if ModelPricingVersion(modelPricingValues(values, name)) != version {
-				return fmt.Errorf("model %s changed; preview again", name)
+				return fmt.Errorf("模型 %s 价格已变化，请重新预览后再应用", name)
 			}
 		}
 		if sync.SettingsOptionKey == "YeepaySyncSettings" {
@@ -121,7 +121,7 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 		} else if err != nil {
 			return err
 		} else if stored.SourceHash != sync.Plugin.SourceHash {
-			return errors.New("plugin version source conflict")
+			return errors.New("插件版本源码冲突")
 		}
 		if err := tx.Model(&TaskPlugin{}).Where(&TaskPlugin{Key: sync.Plugin.Key}).Update("active", false).Error; err != nil {
 			return err
@@ -180,13 +180,13 @@ func ValidateYeepayPricingScope(db *gorm.DB, names []string) error {
 		}
 		var mapping map[string]string
 		if err := common.UnmarshalJsonStr(channel.GetModelMapping(), &mapping); err != nil && channel.GetModelMapping() != "" {
-			return errors.New("invalid channel mapping; cannot establish safe Yeepay pricing scope")
+			return errors.New("渠道模型映射格式无效，无法校验 Yeepay 定价范围")
 		}
 		for _, name := range channel.GetModels() {
 			seen := map[string]bool{}
 			for name != "" && !seen[name] {
 				if selected[name] {
-					return fmt.Errorf("model %s is also used by channel %d from another provider; resolve the model-name conflict before synchronizing prices", name, channel.Id)
+					return fmt.Errorf("模型 %s 已被其他供应商的渠道 %d 使用，请先解决模型名称冲突后再同步价格", name, channel.Id)
 				}
 				seen[name] = true
 				name = mapping[name]

@@ -130,7 +130,7 @@ func TestYeepaySyncAtomicApplyDatabaseMatrix(t *testing.T) {
 			changed := slices.Clone(catalog)
 			changed[0].Pricing.Seconds = common.GetPointer(99.0)
 			_, err = syncYeepaySnapshot(request, channel, current, changed)
-			require.ErrorContains(t, err, "preview again")
+			require.ErrorContains(t, err, "重新预览")
 			// Inject a write failure and prove routing, plugin and pricing all roll back.
 			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("yeepay_fail_abilities", func(tx *gorm.DB) {
 				if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "abilities" {
@@ -162,7 +162,7 @@ func TestYeepaySyncAtomicApplyDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Where(&model.TaskPlugin{Key: "yeepay", Active: true}).First(&activated).Error)
 			// Same preview cannot be applied after its incumbent plugin changed.
 			_, err = syncYeepaySnapshot(request, &after, &activated, catalog)
-			require.ErrorContains(t, err, "preview again")
+			require.ErrorContains(t, err, "重新预览")
 			// Manual exclusion is preserved by default; all-models explicitly restores it.
 			after.Models = "legacy,manual-alias,new-request"
 			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 282).Update("models", after.Models).Error)
@@ -180,7 +180,7 @@ func TestYeepaySyncAtomicApplyDatabaseMatrix(t *testing.T) {
 			foreign := model.Channel{Id: 283, Type: 1, Key: "fixture", Name: "other provider", Group: "default", Models: "new-video"}
 			require.NoError(t, db.Create(&foreign).Error)
 			_, err = syncYeepaySnapshot(request, &after, &activated, catalog)
-			require.ErrorContains(t, err, "another provider")
+			require.ErrorContains(t, err, "其他供应商")
 			var backup model.Option
 			require.NoError(t, db.Where(map[string]any{"key": "YeepaySyncBackup"}).First(&backup).Error)
 			assert.Contains(t, backup.Value, `"models":"legacy,manual-alias"`)

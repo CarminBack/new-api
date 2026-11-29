@@ -73,11 +73,11 @@ func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCa
 	root := strings.TrimSuffix(strings.TrimRight(channel.GetBaseURL(), "/"), "/v1")
 	parsed, err := url.Parse(root)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() != "www.yeepay.top" || parsed.Port() != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
-		return nil, errors.New("Yeepay sync requires https://www.yeepay.top as channel base URL")
+		return nil, errors.New("Yeepay 同步要求渠道 Base URL 必须为 https://www.yeepay.top")
 	}
 	key, _, keyErr := channel.GetNextEnabledKey()
 	if keyErr != nil {
-		return nil, errors.New("no enabled channel key")
+		return nil, errors.New("渠道没有可用的 API Key")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -90,7 +90,7 @@ func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCa
 	settings := channel.GetSetting()
 	client, err := GetHttpClientWithProxySettings(settings.Proxy, settings)
 	if err != nil {
-		return nil, errors.New("channel HTTP client configuration is invalid")
+		return nil, errors.New("渠道 HTTP 客户端配置无效")
 	}
 	// Do not forward the channel key to any redirect target, including another
 	// provider host; the model directory is a single documented endpoint.
@@ -98,45 +98,45 @@ func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCa
 	scoped.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := scoped.Do(req)
 	if err != nil {
-		return nil, errors.New("Yeepay model directory request failed")
+		return nil, errors.New("请求 Yeepay 模型目录失败")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Yeepay model directory returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("Yeepay 模型目录接口返回 HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (10<<20)+1))
 	if err != nil || len(body) > 10<<20 {
-		return nil, errors.New("invalid or oversized Yeepay model directory")
+		return nil, errors.New("Yeepay 模型目录响应无效或超出大小限制")
 	}
 	var envelope struct {
 		Data []yeepayCatalogModel `json:"data"`
 	}
 	if err = common.Unmarshal(body, &envelope); err != nil || len(envelope.Data) == 0 {
-		return nil, errors.New("Yeepay returned an empty or invalid model directory")
+		return nil, errors.New("Yeepay 返回了空或无效的模型目录")
 	}
 	return envelope.Data, nil
 }
 
 func SyncYeepayConfig(ctx context.Context, request YeepaySyncRequest) (*YeepaySyncResult, error) {
 	if request.ChannelID != 282 {
-		return nil, errors.New("select Yeepay channel 282")
+		return nil, errors.New("请选择 Yeepay 渠道 282")
 	}
 	if request.CreditRate <= 0 || request.MarkupRate < 1 || math.IsNaN(request.CreditRate) || math.IsInf(request.CreditRate, 0) || math.IsNaN(request.MarkupRate) || math.IsInf(request.MarkupRate, 0) || request.DecimalPlaces < 0 || request.DecimalPlaces > 6 {
-		return nil, errors.New("invalid exchange rate, markup or decimal precision")
+		return nil, errors.New("汇率、加价比例或保留小数位数无效")
 	}
 	channel, err := model.GetChannelById(request.ChannelID, true)
 	if err != nil {
 		return nil, err
 	}
 	if channel.Type != constant.ChannelTypeTaskPlugin || channel.GetSetting().TaskPluginKey != "yeepay" {
-		return nil, errors.New("select a Yeepay task-plugin channel")
+		return nil, errors.New("请选择绑定 Yeepay 任务插件的渠道")
 	}
 	var current model.TaskPlugin
 	if err = model.DB.Where(&model.TaskPlugin{Key: "yeepay", Active: true}).First(&current).Error; err != nil {
-		return nil, errors.New("an active persisted Yeepay plugin is required")
+		return nil, errors.New("需要先存在并激活 Yeepay 插件")
 	}
 	if !current.Enabled {
-		return nil, errors.New("enable the Yeepay plugin before synchronization")
+		return nil, errors.New("请先启用 Yeepay 插件后再同步")
 	}
 	catalog, err := fetchYeepayCatalog(ctx, channel)
 	if err != nil {
@@ -150,7 +150,7 @@ func SyncYeepayConfig(ctx context.Context, request YeepaySyncRequest) (*YeepaySy
 func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, current *model.TaskPlugin, catalog []yeepayCatalogModel) (*YeepaySyncResult, error) {
 	incumbent, err := jsplugin.NewRegistry().Register(string(current.Source), jsplugin.Options{})
 	if err != nil {
-		return nil, errors.New("current Yeepay plugin cannot be compiled")
+		return nil, errors.New("当前 Yeepay 插件编译失败")
 	}
 	plugin, loaded, models, warnings, err := buildYeepaySyncedPlugin(string(current.Source), catalog, request)
 	if err != nil {
@@ -160,7 +160,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 	mapping := map[string]string{}
 	if strings.TrimSpace(channel.GetModelMapping()) != "" {
 		if err = common.UnmarshalJsonStr(channel.GetModelMapping(), &mapping); err != nil {
-			return nil, errors.New("channel mapping is invalid")
+			return nil, errors.New("渠道模型映射 JSON 格式无效")
 		}
 	}
 	// Add-new respects intentional exclusions; all-models is an explicit opt-in.
@@ -201,7 +201,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 		// A mapping alias inherits the canonical target's price; never replace
 		// administrator aliases or manufacture provider route IDs.
 		if target := mapping[n]; target != "" && target != n {
-			result.Warnings = append(result.Warnings, n+": mapping preserved; mapped pricing needs manual review")
+			result.Warnings = append(result.Warnings, n+": 已保留原有映射关系，映射模型的价格请人工核对")
 			continue
 		}
 		oldExpr := ""
@@ -233,7 +233,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 		} else if oldExpr != "" {
 			schema, _ := loaded.Meta.UsageForModel(n)
 			if err = billing_setting.SmokeTestTaskExpr(oldExpr, schema); err != nil {
-				return nil, fmt.Errorf("%s: existing pricing is incompatible with refreshed capabilities; enable price updates or correct pricing", n)
+				return nil, fmt.Errorf("%s: 现有计费公式与同步后的模型能力不兼容，请勾选“更新已有 Yeepay 售价”或修正现有价格", n)
 			}
 		}
 	}
@@ -251,7 +251,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 	}
 	for _, name := range channel.GetModels() {
 		if !available[name] && mapping[name] == "" {
-			result.Warnings = append(result.Warnings, name+": no longer listed upstream; retained for manual review")
+			result.Warnings = append(result.Warnings, name+": 上游目录已不再包含该模型，已暂保留供人工核对")
 		}
 	}
 	priceNames := make([]string, 0, len(prices))
@@ -261,7 +261,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 	if err := model.ValidateYeepayPricingScope(model.DB, priceNames); err != nil {
 		return nil, err
 	}
-	result.Warnings = append(result.Warnings, "Existing channel choices, mappings and retired models are preserved. Model-level prices are used; cross-provider name conflicts are rejected. Review all changes before applying.")
+	result.Warnings = append(result.Warnings, "现有渠道选择、模型映射和已下线模型将保留；采用模型级定价，跨供应商同名冲突将被拒绝。请在应用前核对所有变更。")
 	encoded, err := common.Marshal([]any{result, current.SourceHash, channel.Models, channel.GetModelMapping(), channel.Setting, channel.OtherSettings, channel.BaseURL, channel.Key, channel.Status, channel.Group, versions, catalog})
 	if err != nil {
 		return nil, err
@@ -272,7 +272,7 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 		return result, nil
 	}
 	if request.PreviewToken == "" || request.PreviewToken != result.PreviewToken {
-		return nil, errors.New("upstream or local configuration changed; preview again before applying")
+		return nil, errors.New("上游或本地配置已变化，请重新预览后再应用")
 	}
 	settings := request
 	settings.DryRun = true
@@ -290,11 +290,11 @@ var yeepayRatioPattern = regexp.MustCompile(`^[1-9][0-9]*:[1-9][0-9]*$`)
 
 func yeepaySalePrice(value *float64, request YeepaySyncRequest) (string, error) {
 	if value == nil || *value < 0 || math.IsNaN(*value) || math.IsInf(*value, 0) {
-		return "", errors.New("missing or invalid upstream price")
+		return "", errors.New("上游价格缺失或无效")
 	}
 	sale := decimal.NewFromFloat(*value).Div(decimal.NewFromFloat(request.CreditRate)).Mul(decimal.NewFromFloat(request.MarkupRate)).RoundCeil(int32(request.DecimalPlaces))
 	if sale.GreaterThan(decimal.NewFromInt(math.MaxInt32)) {
-		return "", errors.New("unit price exceeds supported bound")
+		return "", errors.New("单价超出支持上限")
 	}
 	return sale.String(), nil
 }

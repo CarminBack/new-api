@@ -263,10 +263,10 @@ func SyncAistarsLabConfig(ctx context.Context, request AistarsLabSyncRequest) (*
 	result.PreviousPluginVersion = current.Version
 	result.Warnings = []string{}
 	if current.Source != "" && current.SourceHash != plugin.SourceHash {
-		result.Warnings = append(result.Warnings, "This sync replaces the current AistarsLab plugin source and validation. Review any manual plugin changes before applying.")
+		result.Warnings = append(result.Warnings, "本次同步将替换当前 AistarsLab 插件源码与参数校验规则，请在应用前核对是否有手动修改。")
 	}
 	if len(result.RemovedModels) > 0 {
-		result.Warnings = append(result.Warnings, "Removed models leave this channel, but their historical pricing is preserved.")
+		result.Warnings = append(result.Warnings, "已移除的模型将从本渠道下线，但其历史定价仍会保留。")
 	}
 	oldPlugin, _ := jsplugin.DefaultRegistry.Get("aistarslab")
 	if current.Source != "" {
@@ -302,7 +302,7 @@ func SyncAistarsLabConfig(ctx context.Context, request AistarsLabSyncRequest) (*
 		return result, nil
 	}
 	if request.PreviewToken == "" || request.PreviewToken != result.PreviewToken {
-		return nil, fmt.Errorf("upstream or local configuration changed; preview again before applying")
+		return nil, fmt.Errorf("上游或本地配置已变化，请重新预览后再应用")
 	}
 	if err := applyAistarsLabCapabilitySync(request, result, channel, plugin, current.SourceHash, versions); err != nil {
 		return nil, err
@@ -342,15 +342,15 @@ func getAistarsLabConfigAPIKey(channelID int) (string, error) {
 	}
 	channel, err := model.GetChannelById(channelID, true)
 	if err != nil {
-		return "", fmt.Errorf("get sync channel %d failed: %w", channelID, err)
+		return "", fmt.Errorf("获取同步渠道 %d 失败: %w", channelID, err)
 	}
 	key, _, apiErr := channel.GetNextEnabledKey()
 	if apiErr != nil {
-		return "", fmt.Errorf("get sync channel key failed: %s", apiErr.Error())
+		return "", fmt.Errorf("获取同步渠道密钥失败: %s", apiErr.Error())
 	}
 	key = strings.TrimSpace(strings.TrimPrefix(key, "Bearer "))
 	if key == "" {
-		return "", fmt.Errorf("AistarsLab API key is empty")
+		return "", fmt.Errorf("AistarsLab API Key 为空")
 	}
 	return key, nil
 }
@@ -370,7 +370,7 @@ func fetchAistarsLabConfig(ctx context.Context, configURL, apiKey string) (*aist
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("AistarsLab config returned %s", response.Status)
+		return nil, fmt.Errorf("AistarsLab 配置接口返回 %s", response.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 10<<20))
 	if err != nil {
@@ -381,7 +381,7 @@ func fetchAistarsLabConfig(ctx context.Context, configURL, apiKey string) (*aist
 		return nil, err
 	}
 	if parsed.Code != 0 {
-		return nil, fmt.Errorf("AistarsLab config error: code=%d msg=%s", parsed.Code, parsed.Msg)
+		return nil, fmt.Errorf("AistarsLab 配置接口错误: code=%d msg=%s", parsed.Code, parsed.Msg)
 	}
 	return &parsed, nil
 }
