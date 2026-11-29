@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -25,13 +24,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var initTokenEncodersOnce sync.Once
-
 // runResponsesStream drives OaiResponsesStreamHandler over a raw SSE body.
 func runResponsesStream(t *testing.T, body string) (*gin.Context, *httptest.ResponseRecorder, *relaycommon.RelayInfo, error) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	initTokenEncodersOnce.Do(service.InitTokenEncoders)
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
@@ -179,7 +175,6 @@ func TestResponsesStreamBufferedMetadataPlusTerminalIsRetryable(t *testing.T) {
 
 // A writer that exposes failures hidden by Gin's http.Flusher interface.
 func TestResponsesStreamHTTPClientClose(t *testing.T) {
-	initTokenEncodersOnce.Do(service.InitTokenEncoders)
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
@@ -265,7 +260,6 @@ func (w *responsesFaultWriter) FlushError() error {
 }
 
 func TestResponsesStreamDeliveryOutcome(t *testing.T) {
-	initTokenEncodersOnce.Do(service.InitTokenEncoders)
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })

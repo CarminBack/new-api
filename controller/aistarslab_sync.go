@@ -26,7 +26,7 @@ func SyncAistarsLabConfig(c *gin.Context) {
 		return
 	}
 	if !request.DryRun {
-		if err := syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		if err := SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但插件发布失败，请检查插件运行状态后再试"})
 			return
 		}
@@ -56,7 +56,7 @@ func SyncYeepayConfig(c *gin.Context) {
 		return
 	}
 	if !request.DryRun {
-		if err := syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
+		if err := SyncTaskPluginsOnceContext(c.Request.Context()); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "配置已保存，但插件发布失败，请检查插件运行状态后再试"})
 			return
 		}

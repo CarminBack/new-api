@@ -28,6 +28,8 @@ export type ConflictItem = {
   model: string
   current: string
   newVal: string
+  adjustment?: string
+  siteVal?: string
 }
 type ConflictConfirmDialogProps = {
   open: boolean
@@ -38,6 +40,7 @@ type ConflictConfirmDialogProps = {
   error?: string
   onReload?: () => void
   notice?: string
+  exchangeRateSummary?: string
 }
 export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
   const { t } = useTranslation()
@@ -57,6 +60,11 @@ export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
       {props.notice && (
         <p className='text-muted-foreground text-sm' role='status'>
           {props.notice}
+        </p>
+      )}
+      {props.exchangeRateSummary && (
+        <p className='text-muted-foreground text-sm'>
+          {props.exchangeRateSummary}
         </p>
       )}
       {props.error && (
@@ -97,11 +105,23 @@ export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
           },
           {
             id: 'new',
-            header: t('Change To'),
+            header: t('Final saved price'),
             cell: (conflict) => (
-              <pre className='text-sm whitespace-pre-wrap'>
-                {conflict.newVal}
-              </pre>
+              <div className='space-y-2'>
+                {conflict.adjustment && (
+                  <p className='text-muted-foreground text-xs'>
+                    {conflict.adjustment}
+                  </p>
+                )}
+                <pre className='text-sm whitespace-pre-wrap'>
+                  {conflict.newVal}
+                </pre>
+                {conflict.siteVal && (
+                  <pre className='text-muted-foreground text-xs whitespace-pre-wrap'>
+                    {conflict.siteVal}
+                  </pre>
+                )}
+              </div>
             ),
           },
         ]}

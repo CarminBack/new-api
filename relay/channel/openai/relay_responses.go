@@ -14,9 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -56,13 +55,11 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, output.Name)
 		}
 	}
+	info.ApplyVendorToolUsage(responseBody)
 
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}
-	if !relaycommon.IsNonBillableResponsesStatus(responsesResponse.Status) {
-		for i := range responsesResponse.Output {
-			idx := i
-			imageCounter.Observe(&responsesResponse.Output[i], &idx)
-		}
+	for i := range responsesResponse.Output {
+		imageCounter.Observe(&responsesResponse.Output[i], &i)
 	}
 	imageCounter.Commit(info)
 
@@ -71,7 +68,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
-		logger.LogError(c, "invalid response or response body")
+		logger.LogError(c, common.LogText("invalid response or response body"))
 		return nil, types.NewError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse)
 	}
 
@@ -101,15 +98,14 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	pending := make([]pendingEvent, 0, 3)
 	var streamErr *types.NewAPIError
 
-	flushPending := func() bool {
+	flushPending := func() error {
 		for _, event := range pending {
 			if err := sendResponsesStreamData(c, info, event.response, event.data); err != nil {
-				streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
-				return false
+				return err
 			}
 		}
 		pending = pending[:0]
-		return true
+		return nil
 	}
 	streamDownstreamStarted := func() bool {
 		return info.SendResponseCount > 0 ||
@@ -121,14 +117,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
-			opts := []types.NewAPIErrorOptions{}
-			if streamDownstreamStarted() {
-				// Content already reached the client; a retry would duplicate output.
-				opts = append(opts, types.ErrOptionWithSkipRetry())
+			logger.LogError(c, common.LogText("failed to unmarshal stream response: %s", err.Error()))
+			if !streamDownstreamStarted() {
+				streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 			}
-			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway, opts...)
-			sr.Stop(streamErr)
+			sr.Stop(err)
 			return
 		}
 		if streamResponse.Response != nil {
@@ -140,7 +133,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			info.StreamTerminalEvent = streamResponse.Type
 			info.StreamUsagePresent = streamResponse.Response != nil && streamResponse.Response.Usage != nil
 		}
-		accumulator.Observe(&streamResponse)
+		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 		if info.StreamStatus.ResponseFailed() && !streamDownstreamStarted() && !info.StreamUsagePresent {
 			// Nothing has reached the client, so keep terminal failures private and
 			// let the ordinary relay policy decide whether another channel is safe.
@@ -167,14 +160,17 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			pending = append(pending, pendingEvent{response: streamResponse, data: data})
 			return
 		}
-		if !flushPending() {
-			sr.Stop(streamErr)
+		if err := flushPending(); err != nil {
+			sr.Stop(err)
 			return
 		}
 		if err := sendResponsesStreamData(c, info, streamResponse, data); err != nil {
-			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
-			sr.Stop(streamErr)
+			sr.Stop(err)
 			return
+		}
+		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
+			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {
+			sr.Done()
 		}
 	})
 
@@ -213,10 +209,10 @@ func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte
 	if info.GetChannelType() != constant.ChannelTypeSGLang {
 		return payload
 	}
-	if !gjson.GetBytes(payload, path).Exists() {
+	if !ojson.GetBytes(payload, path).Exists() {
 		return payload
 	}
-	patched, err := sjson.SetBytes(payload, path, int(createdAt))
+	patched, err := ojson.SetBytes(payload, path, int(createdAt))
 	if err != nil {
 		return payload
 	}
