@@ -337,7 +337,13 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			info.PerformanceBusinessRejection = true
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, fmt.Sprintf("gemini_block_reason=%s", *geminiResponse.PromptFeedback.BlockReason))
 		}
-		info.ObserveResponseModel(ojson.Get(data, "modelVersion").Str)
+		observedModel := ojson.Get(data, "modelVersion").Str
+		info.ObserveResponseModel(observedModel)
+		if info.IsModelMapped && info.OriginModelName != "" && observedModel != "" && observedModel != info.OriginModelName {
+			if patched, setErr := ojson.Set(data, "modelVersion", info.OriginModelName); setErr == nil {
+				data = patched
+			}
+		}
 		for _, candidate := range geminiResponse.Candidates {
 			if candidate.FinishReason == nil || *candidate.FinishReason == "" || *candidate.FinishReason == "FINISH_REASON_UNSPECIFIED" {
 				continue

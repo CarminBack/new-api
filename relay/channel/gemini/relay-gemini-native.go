@@ -35,7 +35,8 @@ func GeminiTextGenerationHandler(c *gin.Context, info *relaycommon.RelayInfo, re
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	info.ObserveResponseModel(ojson.GetBytes(responseBody, "modelVersion").Str)
+	observedModel := ojson.GetBytes(responseBody, "modelVersion").Str
+	info.ObserveResponseModel(observedModel)
 	var grounding geminiGroundingCounter
 	grounding.observe(&geminiResponse)
 	grounding.commit(info)
@@ -49,6 +50,12 @@ func GeminiTextGenerationHandler(c *gin.Context, info *relaycommon.RelayInfo, re
 
 	// 计算使用量（优先上游 UsageMetadata，缺失时本地估算并保留 Gemini 计费语义）
 	usage := buildUsageFromGeminiResponse(c, info, &geminiResponse)
+
+	if info.IsModelMapped && info.OriginModelName != "" && observedModel != "" && observedModel != info.OriginModelName {
+		if patched, setErr := ojson.SetBytes(responseBody, "modelVersion", info.OriginModelName); setErr == nil {
+			responseBody = patched
+		}
+	}
 
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
