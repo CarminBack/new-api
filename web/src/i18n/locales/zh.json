@@ -8039,6 +8039,10 @@
     "text2video": "文生视频",
     "image2video": "图生视频",
     "frames2video": "首尾帧生视频",
-    "first-frame-to-video": "首帧生视频"
+    "first-frame-to-video": "首帧生视频",
+    "Image Mode": "查看图片模式",
+    "List Mode": "列表模式",
+    "No generated images on this page": "当前页暂无生成的图片",
+    "Only drawing logs with generated images are shown in image mode.": "查看图片模式仅展示包含生成图片的绘图日志。"
   }
 }

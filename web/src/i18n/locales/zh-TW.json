@@ -8002,6 +8002,10 @@
     "Include all available models, including manually excluded models": "加入全部可用模型（包含手動排除的型號）",
     "Update existing Yeepay prices": "更新現有 Yeepay 售價",
     "Apply the previewed model, mapping, capability and price changes to channel {{channel}} with a {{profit}}% cost markup. Changed upstream data requires a new preview.": "將按成本加價 {{profit}}% 套用渠道 {{channel}} 預覽中的模型、映射、能力與價格變更。上游資料變動後須重新預覽。",
-    "Cost markup percentage": "成本加價百分比"
+    "Cost markup percentage": "成本加價百分比",
+    "Image Mode": "檢視圖片模式",
+    "List Mode": "列表模式",
+    "No generated images on this page": "目前頁面暫無產生的圖片",
+    "Only drawing logs with generated images are shown in image mode.": "檢視圖片模式僅顯示包含產生圖片的繪圖日誌。"
   }
 }

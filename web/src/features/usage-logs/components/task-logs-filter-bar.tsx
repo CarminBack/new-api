@@ -18,9 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
+import { Images, List } from 'lucide-react'
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
 
 import { buildSearchParams } from '../lib/filter'
 import { getDefaultTimeRange } from '../lib/utils'
@@ -41,6 +44,8 @@ type TaskLogsFilters = DrawingLogFilters | TaskLogFilters
 interface TaskLogsFilterBarProps<TData> {
   table: Table<TData>
   logCategory: TaskLikeLogCategory
+  imageViewMode?: boolean
+  onImageViewModeChange?: (enabled: boolean) => void
 }
 
 function getFilterValue(
@@ -199,6 +204,29 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     </LogsFilterField>
   ) : null
 
+  const imageModeToggle =
+    props.logCategory === 'drawing' && props.onImageViewModeChange ? (
+      <Button
+        type='button'
+        variant={props.imageViewMode ? 'secondary' : 'outline'}
+        aria-pressed={Boolean(props.imageViewMode)}
+        onClick={() => props.onImageViewModeChange?.(!props.imageViewMode)}
+        className='gap-1.5'
+      >
+        {props.imageViewMode ? (
+          <>
+            <List className='size-4' />
+            {t('List Mode')}
+          </>
+        ) : (
+          <>
+            <Images className='size-4' />
+            {t('Image Mode')}
+          </>
+        )}
+      </Button>
+    ) : null
+
   return (
     <LogsFilterToolbar
       table={props.table}
@@ -217,6 +245,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         </>
       }
       mobileFilterCount={[filterValue, filters.channel].filter(Boolean).length}
+      actionStart={imageModeToggle}
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}
       searchLoading={fetchingLogs > 0}

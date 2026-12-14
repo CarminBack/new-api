@@ -19,14 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   DataTablePage,
+  DataTablePagination,
   DataTableRow,
   useDataTable,
 } from '@/components/data-table'
+import { PageFooterPortal } from '@/components/layout'
 import {
   getAdminPlans,
   getSelfSubscriptionFull,
@@ -46,8 +48,9 @@ import { shouldShowBillingSource } from '../lib/billing-source'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
 import { fetchLogsByCategory } from '../lib/utils'
-import type { LogCategory } from '../types'
+import type { LogCategory, MidjourneyLog } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
+import { DrawingImageGallery } from './drawing-image-gallery'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
 import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
@@ -84,8 +87,32 @@ interface UsageLogsTableProps {
   logCategory: LogCategory
 }
 
+const DRAWING_IMAGE_MODE_STORAGE_KEY = 'usage-logs:drawing:image-view-mode'
+
+function readDrawingImageMode(): boolean {
+  try {
+    return window.localStorage.getItem(DRAWING_IMAGE_MODE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
+  const [drawingImageMode, setDrawingImageMode] = useState<boolean>(
+    readDrawingImageMode
+  )
+  const handleDrawingImageModeChange = useCallback((enabled: boolean) => {
+    setDrawingImageMode(enabled)
+    try {
+      window.localStorage.setItem(
+        DRAWING_IMAGE_MODE_STORAGE_KEY,
+        enabled ? '1' : '0'
+      )
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, [])
   const getColumnClassName = useCallback(
     () => (logCategory === 'common' ? 'py-2' : 'py-3.5'),
     [logCategory]
@@ -226,6 +253,32 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const isCommon = logCategory === 'common'
+  const isDrawing = logCategory === 'drawing'
+
+  if (isDrawing && drawingImageMode) {
+    return (
+      <>
+        <div className='flex h-full min-h-0 flex-col gap-2.5 sm:gap-3'>
+          <TaskLogsFilterBar
+            table={table}
+            logCategory='drawing'
+            imageViewMode={drawingImageMode}
+            onImageViewModeChange={handleDrawingImageModeChange}
+          />
+          <div className='min-h-0 flex-1 overflow-y-auto'>
+            <DrawingImageGallery
+              logs={logs as MidjourneyLog[]}
+              isLoading={isLoadingData}
+              isFetching={isFetching && !isLoadingData}
+            />
+          </div>
+        </div>
+        <PageFooterPortal>
+          <DataTablePagination table={table} />
+        </PageFooterPortal>
+      </>
+    )
+  }
 
   return (
     <DataTablePage
@@ -254,7 +307,14 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         isCommon ? (
           <CommonLogsFilterBar table={table} />
         ) : (
-          <TaskLogsFilterBar table={table} logCategory={logCategory} />
+          <TaskLogsFilterBar
+            table={table}
+            logCategory={logCategory}
+            imageViewMode={isDrawing ? drawingImageMode : undefined}
+            onImageViewModeChange={
+              isDrawing ? handleDrawingImageModeChange : undefined
+            }
+          />
         )
       }
       renderRow={(row) => {

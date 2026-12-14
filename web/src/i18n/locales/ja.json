@@ -8002,6 +8002,10 @@
     "Include all available models, including manually excluded models": "手動で除外したモデルを含む全モデルを追加",
     "Update existing Yeepay prices": "既存の Yeepay 価格を更新",
     "Apply the previewed model, mapping, capability and price changes to channel {{channel}} with a {{profit}}% cost markup. Changed upstream data requires a new preview.": "コストに {{profit}}% 加算し、チャネル {{channel}} のプレビュー変更を適用します。上流データ変更時は再プレビューが必要です。",
-    "Cost markup percentage": "コスト加算率"
+    "Cost markup percentage": "コスト加算率",
+    "Image Mode": "画像表示モード",
+    "List Mode": "リストモード",
+    "No generated images on this page": "このページに生成された画像はありません",
+    "Only drawing logs with generated images are shown in image mode.": "画像表示モードでは生成された画像を含む履歴のみ表示されます。"
   }
 }

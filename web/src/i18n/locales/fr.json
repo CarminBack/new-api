@@ -8002,6 +8002,10 @@
     "Include all available models, including manually excluded models": "Inclure tous les modèles disponibles, même exclus manuellement",
     "Update existing Yeepay prices": "Mettre à jour les prix Yeepay existants",
     "Apply the previewed model, mapping, capability and price changes to channel {{channel}} with a {{profit}}% cost markup. Changed upstream data requires a new preview.": "Appliquer les modifications prévisualisées au canal {{channel}} avec une majoration de {{profit}} %. Refaire l’aperçu si les données changent.",
-    "Cost markup percentage": "Majoration du coût en pourcentage"
+    "Cost markup percentage": "Majoration du coût en pourcentage",
+    "Image Mode": "Mode image",
+    "List Mode": "Mode liste",
+    "No generated images on this page": "Aucune image générée sur cette page",
+    "Only drawing logs with generated images are shown in image mode.": "Seuls les journaux de dessin contenant des images générées sont affichés en mode image."
   }
 }
