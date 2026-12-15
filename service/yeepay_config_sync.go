@@ -131,7 +131,167 @@ func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCa
 	if err = common.Unmarshal(body, &envelope); err != nil || len(envelope.Data) == 0 {
 		return nil, errors.New("Yeepay 返回了空或无效的模型目录")
 	}
-	return envelope.Data, nil
+	for _, item := range envelope.Data {
+		if item.CapabilityType != "" || item.Pricing.Currency != "" {
+			return envelope.Data, nil
+		}
+	}
+	return fetchNewAPIPricingAsYeepayCatalog(ctx, &scoped, root, envelope.Data)
+}
+
+type newAPIPricingItem struct {
+	ModelName              string   `json:"model_name"`
+	DisplayCategory        string   `json:"display_category"`
+	SupportedEndpointTypes []string `json:"supported_endpoint_types"`
+	AllowedResolutions     []string `json:"allowed_resolutions"`
+	BillingMode            string   `json:"billing_mode"`
+	BillingExpr            string   `json:"billing_expr"`
+	ModelPrice             float64  `json:"model_price"`
+	BillingUsageSchema     map[string]struct {
+		Enum []string `json:"enum"`
+	} `json:"billing_usage_schema"`
+}
+
+var (
+	zenveoVideoCountExprPattern   = regexp.MustCompile(`u\("video_count"\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)`)
+	zenveoVideoSecondsExprPattern = regexp.MustCompile(`u\("video_seconds"\)\s*\*\s*([0-9]+(?:\.[0-9]+)?)`)
+)
+
+func fetchNewAPIPricingAsYeepayCatalog(ctx context.Context, client *http.Client, root string, models []yeepayCatalogModel) ([]yeepayCatalogModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/pricing", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New("请求上游定价接口 /api/pricing 失败")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("上游定价接口 /api/pricing 返回 HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (10<<20)+1))
+	if err != nil || len(body) > 10<<20 {
+		return nil, errors.New("上游定价接口响应无效或超出大小限制")
+	}
+	var pricingEnvelope struct {
+		Data []newAPIPricingItem `json:"data"`
+	}
+	if err = common.Unmarshal(body, &pricingEnvelope); err != nil || len(pricingEnvelope.Data) == 0 {
+		return nil, errors.New("上游定价接口返回了空或无效的数据")
+	}
+	return convertNewAPIPricingToYeepayCatalog(models, pricingEnvelope.Data), nil
+}
+
+func inferZenveoResolutions(item newAPIPricingItem) []string {
+	if len(item.AllowedResolutions) > 0 {
+		return slices.Clone(item.AllowedResolutions)
+	}
+	if resSchema, ok := item.BillingUsageSchema["resolution"]; ok && len(resSchema.Enum) > 0 {
+		return slices.Clone(resSchema.Enum)
+	}
+	lower := strings.ToLower(item.ModelName)
+	switch {
+	case strings.Contains(lower, "4k"):
+		return []string{"4K"}
+	case strings.Contains(lower, "2k"):
+		return []string{"2K"}
+	case strings.Contains(lower, "1080"):
+		return []string{"1080p"}
+	case strings.Contains(lower, "768"):
+		return []string{"768p"}
+	case strings.Contains(lower, "720"):
+		return []string{"720p"}
+	case strings.Contains(lower, "480"):
+		return []string{"480p"}
+	default:
+		return []string{"720p", "1080p"}
+	}
+}
+
+func maxExprFactor(re *regexp.Regexp, expr string) (float64, bool) {
+	matches := re.FindAllStringSubmatch(expr, -1)
+	if len(matches) == 0 {
+		return 0, false
+	}
+	best := -1.0
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		v, err := decimal.NewFromString(m[1])
+		if err != nil {
+			continue
+		}
+		f, _ := v.Float64()
+		if f >= 0 && f > best {
+			best = f
+		}
+	}
+	if best < 0 {
+		return 0, false
+	}
+	return best, true
+}
+
+func convertNewAPIPricingToYeepayCatalog(models []yeepayCatalogModel, pricing []newAPIPricingItem) []yeepayCatalogModel {
+	available := make(map[string]bool, len(models))
+	for _, m := range models {
+		if m.ID != "" {
+			available[m.ID] = true
+		}
+	}
+	minSec, maxSec := 4, 15
+	durationOptions := []int{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	defaultRatios := []string{"16:9", "9:16", "1:1", "4:3", "3:4"}
+	out := make([]yeepayCatalogModel, 0, len(pricing))
+	for _, item := range pricing {
+		if !available[item.ModelName] {
+			continue
+		}
+		isVideo := item.DisplayCategory == "video" || slices.Contains(item.SupportedEndpointTypes, "openai-video")
+		if !isVideo {
+			continue
+		}
+		expr := strings.TrimSpace(item.BillingExpr)
+		var mode string
+		var unitUSD float64
+		var ok bool
+		if unitUSD, ok = maxExprFactor(zenveoVideoSecondsExprPattern, expr); ok {
+			mode = "per_generated_second"
+		} else if unitUSD, ok = maxExprFactor(zenveoVideoCountExprPattern, expr); ok {
+			mode = "per_request"
+		} else if item.ModelPrice > 0 {
+			mode = "per_request"
+			unitUSD = item.ModelPrice
+			ok = true
+		}
+		if !ok {
+			continue
+		}
+		entry := yeepayCatalogModel{
+			ID:             item.ModelName,
+			CapabilityType: "video",
+		}
+		entry.Capabilities.MinSeconds = &minSec
+		entry.Capabilities.MaxSeconds = &maxSec
+		entry.Capabilities.DurationOptions = slices.Clone(durationOptions)
+		entry.Capabilities.Resolutions = inferZenveoResolutions(item)
+		entry.Capabilities.Ratios = slices.Clone(defaultRatios)
+		entry.Capabilities.Materials = []string{"first_frame", "last_frame"}
+		entry.Capabilities.Support = map[string]bool{"image": true, "audio": true, "video": true}
+		entry.Pricing.Currency = "usd"
+		entry.Pricing.Mode = mode
+		val := unitUSD
+		if mode == "per_generated_second" {
+			entry.Pricing.Seconds = &val
+		} else {
+			entry.Pricing.Base = &val
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func SyncYeepayConfig(ctx context.Context, request YeepaySyncRequest) (*YeepaySyncResult, error) {
@@ -305,11 +465,15 @@ func syncYeepaySnapshot(request YeepaySyncRequest, channel *model.Channel, curre
 
 var yeepayRatioPattern = regexp.MustCompile(`^[1-9][0-9]*:[1-9][0-9]*$`)
 
-func yeepaySalePrice(value *float64, request YeepaySyncRequest) (string, error) {
+func yeepaySalePrice(value *float64, currency string, request YeepaySyncRequest) (string, error) {
 	if value == nil || *value < 0 || math.IsNaN(*value) || math.IsInf(*value, 0) {
 		return "", errors.New("上游价格缺失或无效")
 	}
-	sale := decimal.NewFromFloat(*value).Div(decimal.NewFromFloat(request.CreditRate)).Mul(decimal.NewFromFloat(request.MarkupRate)).RoundCeil(int32(request.DecimalPlaces))
+	base := decimal.NewFromFloat(*value)
+	if !strings.EqualFold(currency, "usd") {
+		base = base.Div(decimal.NewFromFloat(request.CreditRate))
+	}
+	sale := base.Mul(decimal.NewFromFloat(request.MarkupRate)).RoundCeil(int32(request.DecimalPlaces))
 	if sale.GreaterThan(decimal.NewFromInt(math.MaxInt32)) {
 		return "", errors.New("单价超出支持上限")
 	}

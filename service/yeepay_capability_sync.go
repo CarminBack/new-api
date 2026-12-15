@@ -112,7 +112,7 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 		}
 		seenLower[lowerName] = name
 		c, p := item.Capabilities, item.Pricing
-		if p.Currency != "credits" || (p.Mode != "per_request" && p.Mode != "per_generated_second") {
+		if (p.Currency != "credits" && p.Currency != "usd") || (p.Mode != "per_request" && p.Mode != "per_generated_second") {
 			return nil, nil, nil, nil, fmt.Errorf("%s: 不支持的计费币种或计费模式，需要人工适配", name)
 		}
 		for _, v := range []*float64{p.Tokens, p.VideoTokens} {
@@ -188,13 +188,13 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 			rawPrice = p.Seconds
 			fact = "seconds"
 		}
-		price, err := yeepaySalePrice(rawPrice, request)
+		price, err := yeepaySalePrice(rawPrice, p.Currency, request)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("%s: %w", name, err)
 		}
 		expression := fmt.Sprintf(`tier("base", u("%s") * %s)`, fact, price)
 		if unit == "second" && p.WithVideo != nil && *p.WithVideo != 0 {
-			withPrice, err := yeepaySalePrice(p.WithVideo, request)
+			withPrice, err := yeepaySalePrice(p.WithVideo, p.Currency, request)
 			if err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("%s: %w", name, err)
 			}
@@ -209,13 +209,13 @@ func buildYeepaySyncedPlugin(source string, catalog []yeepayCatalogModel, reques
 					return nil, nil, nil, nil, fmt.Errorf("%s: 参考视频按秒计费配置不一致，需要人工核对", name)
 				}
 				referenceBilling = true
-				referencePrice, err := yeepaySalePrice(p.Reference, request)
+				referencePrice, err := yeepaySalePrice(p.Reference, p.Currency, request)
 				if err != nil {
 					return nil, nil, nil, nil, fmt.Errorf("%s: %w", name, err)
 				}
 				output := fmt.Sprintf(`u("seconds") * %s`, price)
 				if p.WithVideo != nil && *p.WithVideo != 0 {
-					withPrice, err := yeepaySalePrice(p.WithVideo, request)
+					withPrice, err := yeepaySalePrice(p.WithVideo, p.Currency, request)
 					if err != nil {
 						return nil, nil, nil, nil, err
 					}

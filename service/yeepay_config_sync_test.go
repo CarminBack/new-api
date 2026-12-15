@@ -83,7 +83,7 @@ func TestYeepaySyncGeneratedContract(t *testing.T) {
 			body[k] = v
 		}
 	}
-	price, err := yeepaySalePrice(common.GetPointer(2.2), request)
+	price, err := yeepaySalePrice(common.GetPointer(2.2), "credits", request)
 	require.NoError(t, err)
 	assert.Equal(t, "0.3", price)
 	for _, change := range []string{"tokens", "reference", "duration", "duplicate"} {
@@ -313,4 +313,74 @@ func TestValidateYeepaySyncRoot(t *testing.T) {
 		_, err := validateYeepaySyncRoot(invalid)
 		require.Error(t, err, invalid)
 	}
+}
+
+func TestConvertNewAPIPricingToYeepayCatalogAndBuildPlugin(t *testing.T) {
+	source, _ := yeepaySyncFixture(t)
+	models := []yeepayCatalogModel{
+		{ID: "私seadanco2.5-4K"},
+		{ID: "按条SD2.0-903"},
+		{ID: "happywan-prime"},
+		{ID: "minimax-h3"},
+		{ID: "gpt-6-sol"},
+	}
+	pricing := []newAPIPricingItem{
+		{
+			ModelName:              "私seadanco2.5-4K",
+			DisplayCategory:        "video",
+			SupportedEndpointTypes: []string{"openai-video"},
+			BillingMode:            "tiered_expr",
+			BillingExpr:            `tier("base", u("video_seconds") * 0.054794520548)`,
+		},
+		{
+			ModelName:              "按条SD2.0-903",
+			DisplayCategory:        "video",
+			SupportedEndpointTypes: []string{"openai-video"},
+			AllowedResolutions:     []string{"720p"},
+			BillingMode:            "tiered_expr",
+			BillingExpr:            `tier("base", u("video_count") * 0.246575342466)`,
+		},
+		{
+			ModelName:              "happywan-prime",
+			DisplayCategory:        "video",
+			SupportedEndpointTypes: []string{"openai-video"},
+			BillingMode:            "tiered_expr",
+			BillingExpr:            `u("resolution") == "480p" ? tier("480p", u("video_seconds") * 0.016438356164) : u("resolution") == "720p" ? tier("720p", u("video_seconds") * 0.024657534247) : tier("1080p", u("video_seconds") * 0.03698630137)`,
+		},
+		{
+			ModelName:              "minimax-h3",
+			DisplayCategory:        "video",
+			SupportedEndpointTypes: []string{"openai-video"},
+			BillingMode:            "tiered_expr",
+			BillingExpr:            "",
+		},
+		{
+			ModelName:              "gpt-6-sol",
+			DisplayCategory:        "text",
+			SupportedEndpointTypes: []string{"openai"},
+			BillingMode:            "tiered_expr",
+			BillingExpr:            `tier("base", p * 0.13698630137)`,
+		},
+	}
+
+	catalog := convertNewAPIPricingToYeepayCatalog(models, pricing)
+	require.Len(t, catalog, 3)
+
+	req := YeepaySyncRequest{CreditRate: 10, MarkupRate: 1.35, DecimalPlaces: 2}
+	_, loaded, synced, _, err := buildYeepaySyncedPlugin(source, catalog, req)
+	require.NoError(t, err)
+	require.Len(t, synced, 3)
+	require.NotNil(t, loaded)
+
+	byModel := map[string]AistarsLabSeedanceModel{}
+	for _, m := range synced {
+		byModel[m.PublicModel] = m
+	}
+	// USD prices multiply directly by MarkupRate (not divided by CreditRate).
+	// 0.054794520548 * 1.35 = 0.07397... -> ceil(2dp) = 0.08
+	assert.Equal(t, `tier("base", u("seconds") * 0.08)`, byModel["私seadanco2.5-4K"].BillingExpression)
+	// 0.246575342466 * 1.35 = 0.33287... -> ceil(2dp) = 0.34
+	assert.Equal(t, `tier("base", u("videos") * 0.34)`, byModel["按条SD2.0-903"].BillingExpression)
+	// max(0.016438..., 0.024657..., 0.036986...) = 0.03698630137 * 1.35 = 0.04993... -> ceil(2dp) = 0.05
+	assert.Equal(t, `tier("base", u("seconds") * 0.05)`, byModel["happywan-prime"].BillingExpression)
 }
