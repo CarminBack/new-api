@@ -23,7 +23,10 @@ import { afterEach, expect, test } from 'vitest'
 
 import zh from '@/i18n/locales/zh.json'
 
-import { extractDrawingImages } from '../../lib/drawing-images'
+import {
+  buildDrawingThumbnailUrl,
+  extractDrawingImages,
+} from '../../lib/drawing-images'
 import type { MidjourneyLog } from '../../types'
 import { DrawingImageGallery } from '../drawing-image-gallery'
 
@@ -138,4 +141,42 @@ test('DrawingImageGallery shows empty state when no logs have images', () => {
   )
 
   expect(screen.getByText('当前页暂无生成的图片')).toBeTruthy()
+})
+
+test('DrawingImageGallery loads thumb=1 in grid tiles and full original URL in preview dialog', () => {
+  const i18n = createZhI18n()
+  const originalUrl =
+    '/api/image-generations/114780/content?expires=1797311779&signature=abc123'
+  expect(buildDrawingThumbnailUrl(originalUrl)).toBe(
+    '/api/image-generations/114780/content?expires=1797311779&signature=abc123&thumb=1'
+  )
+  expect(
+    buildDrawingThumbnailUrl('https://cdn.example.invalid/external.png')
+  ).toBe('https://cdn.example.invalid/external.png')
+
+  render(
+    <I18nextProvider i18n={i18n}>
+      <DrawingImageGallery
+        logs={[
+          makeDrawingLog({
+            id: 114780,
+            mj_id: 'img-114780',
+            prompt: 'high res artwork',
+            image_url: originalUrl,
+          }),
+        ]}
+        isLoading={false}
+      />
+    </I18nextProvider>
+  )
+
+  const tileImg = screen.getByRole('img', { name: 'high res artwork' })
+  expect(tileImg).toHaveAttribute(
+    'src',
+    '/api/image-generations/114780/content?expires=1797311779&signature=abc123&thumb=1'
+  )
+  expect(tileImg).toHaveAttribute('loading', 'lazy')
+
+  fireEvent.click(screen.getByRole('button', { name: 'high res artwork' }))
+  expect(screen.getByText(originalUrl)).toBeTruthy()
 })

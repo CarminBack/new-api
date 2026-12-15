@@ -40,6 +40,8 @@ function ThumbnailTile({ item, onSelect }: ThumbnailTileProps) {
   const { t } = useTranslation()
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [useOriginalFallback, setUseOriginalFallback] = useState(false)
+  const displaySrc = useOriginalFallback ? item.imageUrl : item.thumbnailUrl
 
   let title = t('Click to view image')
   if (item.prompt) {
@@ -66,12 +68,18 @@ function ThumbnailTile({ item, onSelect }: ThumbnailTileProps) {
         </div>
       ) : (
         <img
-          src={item.imageUrl}
+          src={displaySrc}
           alt={item.prompt || item.taskId || t('Generated image')}
           loading='lazy'
           decoding='async'
           onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!useOriginalFallback && item.thumbnailUrl !== item.imageUrl) {
+              setUseOriginalFallback(true)
+              return
+            }
+            setFailed(true)
+          }}
           className={cn(
             'h-full w-full object-cover transition-transform duration-200 group-hover:scale-105',
             loaded ? 'opacity-100' : 'opacity-0'

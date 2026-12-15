@@ -21,9 +21,49 @@ import type { MidjourneyLog } from '../types'
 export interface DrawingImageItem {
   id: number
   imageUrl: string
+  thumbnailUrl: string
   taskId: string
   prompt: string
   submitTime: number
+}
+
+const IMAGE_GENERATION_CONTENT_PATTERN =
+  /^(\/api\/image-generations\/\d+\/content)(?:\?|$)/
+
+export function buildDrawingThumbnailUrl(imageUrl: string): string {
+  const trimmed = imageUrl.trim()
+  if (!trimmed) return ''
+
+  let pathname = trimmed
+  let isAbsolute = false
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed)
+      pathname = parsed.pathname
+      isAbsolute = true
+    }
+  } catch {
+    return trimmed
+  }
+
+  if (!IMAGE_GENERATION_CONTENT_PATTERN.test(pathname)) {
+    return trimmed
+  }
+
+  if (isAbsolute) {
+    try {
+      const parsed = new URL(trimmed)
+      parsed.searchParams.set('thumb', '1')
+      return parsed.toString()
+    } catch {
+      return trimmed
+    }
+  }
+
+  const [pathPart, queryPart = ''] = trimmed.split('?')
+  const params = new URLSearchParams(queryPart)
+  params.set('thumb', '1')
+  return `${pathPart}?${params.toString()}`
 }
 
 export function extractDrawingImages(logs: MidjourneyLog[]): DrawingImageItem[] {
@@ -34,6 +74,7 @@ export function extractDrawingImages(logs: MidjourneyLog[]): DrawingImageItem[] 
     items.push({
       id: log.id,
       imageUrl,
+      thumbnailUrl: buildDrawingThumbnailUrl(imageUrl),
       taskId: log.mj_id || '',
       prompt: log.prompt || log.prompt_en || '',
       submitTime: log.submit_time,

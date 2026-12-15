@@ -540,6 +540,7 @@ func CleanupExpiredImageGenerations() {
 					logger.LogError(context.Background(), fmt.Sprintf("failed to remove expired image generation file for record %d: %s", record.Id, err.Error()))
 					continue
 				}
+				_ = os.Remove(ImageGenerationThumbnailPath(path))
 			}
 			if err := model.MarkImageGenerationExpired(record.Id); err != nil {
 				logger.LogError(context.Background(), "failed to mark image generation expired: "+err.Error())

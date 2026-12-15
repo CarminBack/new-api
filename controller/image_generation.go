@@ -44,11 +44,20 @@ func GetImageGenerationContent(c *gin.Context) {
 		return
 	}
 
-	if record.MimeType != "" {
-		c.Header("Content-Type", record.MimeType)
+	servePath := absolutePath
+	contentType := record.MimeType
+	if thumbParam := c.Query("thumb"); thumbParam == "1" || thumbParam == "true" {
+		if thumbPath, thumbMime, ok := service.GetOrCreateImageGenerationThumbnail(c.Request.Context(), absolutePath); ok {
+			servePath = thumbPath
+			contentType = thumbMime
+		}
+	}
+
+	if contentType != "" {
+		c.Header("Content-Type", contentType)
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("Cache-Control", "private, max-age=3600")
-	c.File(absolutePath)
+	c.Header("Cache-Control", "private, max-age=86400, immutable")
+	c.File(servePath)
 }
