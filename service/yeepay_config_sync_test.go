@@ -383,4 +383,19 @@ func TestConvertNewAPIPricingToYeepayCatalogAndBuildPlugin(t *testing.T) {
 	assert.Equal(t, `tier("base", u("videos") * 0.34)`, byModel["按条SD2.0-903"].BillingExpression)
 	// max(0.016438..., 0.024657..., 0.036986...) = 0.03698630137 * 1.35 = 0.04993... -> ceil(2dp) = 0.05
 	assert.Equal(t, `tier("base", u("seconds") * 0.05)`, byModel["happywan-prime"].BillingExpression)
+
+	// Re-syncing when upstream changes only model name casing must not leave stale
+	// videoCapabilities keys that fail manifest validation.
+	plugin1, _, _, _, err := buildYeepaySyncedPlugin(source, catalog, req)
+	require.NoError(t, err)
+	pricingLower := slices.Clone(pricing)
+	pricingLower[1].ModelName = "按条sd2.0-903"
+	modelsLower := slices.Clone(models)
+	modelsLower[1].ID = "按条sd2.0-903"
+	catalogLower := convertNewAPIPricingToYeepayCatalog(modelsLower, pricingLower)
+	plugin2, loaded2, _, _, err := buildYeepaySyncedPlugin(string(plugin1.Source), catalogLower, req)
+	require.NoError(t, err)
+	require.NotNil(t, plugin2)
+	assert.Contains(t, loaded2.Meta.VideoCapabilities, "按条sd2.0-903")
+	assert.NotContains(t, loaded2.Meta.VideoCapabilities, "按条SD2.0-903")
 }
