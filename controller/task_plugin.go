@@ -1011,6 +1011,7 @@ func GetTaskPluginOptions(c *gin.Context) {
 				"keyHint":            nil,
 				"checkKey":           loaded.HasProviderHook("checkKey"),
 				"balance":            loaded.HasProviderHook("buildBalanceRequest") && loaded.HasProviderHook("parseBalance"),
+				"modelDiscovery":     loaded.Meta.ModelDiscovery,
 				"relayPaths":         relayPaths(loaded.Meta),
 				"relayRoutes":        relayRouteOptions(loaded.Meta),
 				"responsesWebsocket": loaded.Meta.ServesResponsesWebSocket(""),

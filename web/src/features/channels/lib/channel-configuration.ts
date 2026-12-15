@@ -200,8 +200,7 @@ export function getChannelConfigurationState(
       values.disable_task_polling_sleep
     ),
     upstreamModelDetection:
-      (MODEL_FETCHABLE_TYPES.has(values.type) ||
-        (pluginChannel && plugin?.provider === true)) &&
+      (MODEL_FETCHABLE_TYPES.has(values.type) || pluginChannel) &&
       Boolean(
         values.upstream_model_update_check_enabled ||
         values.upstream_model_update_auto_sync_enabled ||

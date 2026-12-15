@@ -73,7 +73,12 @@ export function useChannelModelFetchable(
   const plugin = useTaskPluginOption(pluginKey)
   if (MODEL_FETCHABLE_TYPES.has(channel.type)) return true
   if (!pluginKey) return false
-  return !canBind || plugin?.provider === true
+  return (
+    !canBind ||
+    plugin?.provider === true ||
+    Boolean(plugin?.modelDiscovery) ||
+    plugin?.task !== false
+  )
 }
 
 /**

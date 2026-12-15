@@ -133,6 +133,8 @@ export type TaskPluginOption = {
   checkKey?: boolean
   /** The plugin can query the channel balance. */
   balance?: boolean
+  /** The plugin supports upstream model discovery (e.g. "openai"). */
+  modelDiscovery?: string
   /** The client paths of the plugin's relay routes. */
   relayPaths?: string[] | null
   /** The relay routes a channel of the plugin can switch on or off. */

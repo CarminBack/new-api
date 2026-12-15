@@ -1348,23 +1348,21 @@ export function ChannelMutateDrawer({
   // preview path, which reuses the saved credential on the server.
   const previewModels =
     !isEditing ||
-    (currentType === CHANNEL_TYPE_ADVANCED_CUSTOM && canEditSensitive)
+    ((currentType === CHANNEL_TYPE_ADVANCED_CUSTOM ||
+      (currentType === CHANNEL_TYPE_TASK_PLUGIN && !pluginLogin)) &&
+      canEditSensitive)
   const canDiscoverModels = previewModels ? canEditSensitive : canOperateChannel
-  // A plugin channel lists models when its plugin has relay routes. A plugin
-  // that logs in has no credential before the channel is saved.
+  // A plugin channel can list models (via relay routes, modelDiscovery, or its
+  // manifest models). A plugin that logs in has no credential before save.
   const modelFetchable =
     MODEL_FETCHABLE_TYPES.has(currentType) ||
-    (boundTaskPlugin?.provider === true && (isEditing || !pluginLogin))
+    (currentType === CHANNEL_TYPE_TASK_PLUGIN && (isEditing || !pluginLogin))
   const previewKey = isEditing ? undefined : currentKey
   const previewRequest = useMemo<ChannelModelDiscoveryRequest>(
     () => ({
       kind: 'preview',
       data: {
         type: currentType,
-        task_plugin_key:
-          currentType === CHANNEL_TYPE_TASK_PLUGIN
-            ? currentTaskPluginKey
-            : undefined,
         key: previewKey,
         channel_id: isEditing ? channelId || undefined : undefined,
         task_plugin_key:
@@ -1379,7 +1377,6 @@ export function ChannelMutateDrawer({
     }),
     [
       currentType,
-      currentTaskPluginKey,
       previewKey,
       isEditing,
       channelId,
