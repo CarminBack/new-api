@@ -69,11 +69,28 @@ type YeepaySyncResult struct {
 	Settings YeepaySyncRequest `json:"settings"`
 }
 
-func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCatalogModel, error) {
-	root := strings.TrimSuffix(strings.TrimRight(channel.GetBaseURL(), "/"), "/v1")
+func isAllowedYeepaySyncHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "zenveo.vip", "www.zenveo.vip", "www.yeepay.top":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateYeepaySyncRoot(baseURL string) (string, error) {
+	root := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1")
 	parsed, err := url.Parse(root)
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() != "www.yeepay.top" || parsed.Port() != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
-		return nil, errors.New("Yeepay 同步要求渠道 Base URL 必须为 https://www.yeepay.top")
+	if err != nil || parsed.Scheme != "https" || !isAllowedYeepaySyncHost(parsed.Hostname()) || parsed.Port() != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" {
+		return "", errors.New("Yeepay 同步要求渠道 Base URL 必须为 https://zenveo.vip（或 https://www.yeepay.top）")
+	}
+	return root, nil
+}
+
+func fetchYeepayCatalog(ctx context.Context, channel *model.Channel) ([]yeepayCatalogModel, error) {
+	root, err := validateYeepaySyncRoot(channel.GetBaseURL())
+	if err != nil {
+		return nil, err
 	}
 	key, _, keyErr := channel.GetNextEnabledKey()
 	if keyErr != nil {

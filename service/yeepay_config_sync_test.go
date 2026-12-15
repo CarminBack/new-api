@@ -286,3 +286,31 @@ func TestYeepaySeparateReferenceSecondPricing(t *testing.T) {
 	_, err = loaded.Engine.Call(t.Context(), "extractUsage", ctx)
 	require.ErrorContains(t, err, "duration_seconds")
 }
+
+func TestValidateYeepaySyncRoot(t *testing.T) {
+	for _, valid := range []struct {
+		input string
+		want  string
+	}{
+		{"https://zenveo.vip", "https://zenveo.vip"},
+		{"https://zenveo.vip/", "https://zenveo.vip"},
+		{"https://zenveo.vip/v1", "https://zenveo.vip"},
+		{"https://www.zenveo.vip", "https://www.zenveo.vip"},
+		{"https://www.yeepay.top", "https://www.yeepay.top"},
+	} {
+		got, err := validateYeepaySyncRoot(valid.input)
+		require.NoError(t, err, valid.input)
+		assert.Equal(t, valid.want, got, valid.input)
+	}
+	for _, invalid := range []string{
+		"",
+		"http://zenveo.vip",
+		"https://evil.example",
+		"https://zenveo.vip:8443",
+		"https://zenveo.vip/api",
+		"https://user:pass@zenveo.vip",
+	} {
+		_, err := validateYeepaySyncRoot(invalid)
+		require.Error(t, err, invalid)
+	}
+}
