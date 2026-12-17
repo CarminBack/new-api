@@ -1,6 +1,7 @@
 package plugins_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -195,6 +196,141 @@ func TestAistarsLabReferenceVideoUsageFact(t *testing.T) {
 			assert.Equal(t, float64(1), usage["videos"])
 		})
 	}
+}
+
+func TestAistarsLabOfficial17ParameterContract(t *testing.T) {
+	plugin := compileAistarsLabPlugin(t)
+	caps := plugin.Meta.VideoCapabilities["seedance-720p-c47"]
+	require.NotNil(t, caps.MaxPromptChars)
+	assert.Equal(t, 15000, *caps.MaxPromptChars)
+
+	t.Run("dotted metadata keys merge field-by-field and preserve nested empty arrays", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":               "seedance-720p-c47",
+				"prompt":              "dotted merge test",
+				"image":               "https://cdn.example/first.png",
+				"seconds":             " ",
+				"duration":            9,
+				"metadata":            map[string]any{"size": "9:16", "images": []any{}},
+				"metadata.resolution": "720p",
+				"metadata.size":       "1:1",
+				"metadata.mode_type":  "image2video",
+				"metadata.images":     "https://cdn.example/should-not-override-empty-nested.png",
+				"metadata.videos":     "https://cdn.example/ref.mp4",
+				"metadata.audios":     "https://cdn.example/ref.mp3",
+			},
+		})
+		require.NoError(t, err)
+		body := decodePluginMap(t, value)["body"].(map[string]any)
+		assert.Equal(t, "9", body["seconds"])
+		assert.Equal(t, "9:16", body["size"])
+		assert.Equal(t, "720p", body["resolution"])
+		meta := body["metadata"].(map[string]any)
+		assert.Equal(t, "720p", meta["resolution"])
+		assert.Equal(t, "image2video", meta["mode_type"])
+		assert.Equal(t, []any{"https://cdn.example/first.png"}, meta["images"])
+		assert.Equal(t, []any{"https://cdn.example/ref.mp4"}, meta["videos"])
+		assert.Equal(t, []any{"https://cdn.example/ref.mp3"}, meta["audios"])
+	})
+
+	t.Run("seconds takes priority over duration and width/height converts to ratio", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":    "seedance-720p-c47",
+				"prompt":   strings.Repeat("a", 15000),
+				"seconds":  "10",
+				"duration": 6,
+				"width":    1080,
+				"height":   1920,
+			},
+		})
+		require.NoError(t, err)
+		body := decodePluginMap(t, value)["body"].(map[string]any)
+		assert.Equal(t, "10", body["seconds"])
+		assert.Equal(t, "9:16", body["size"])
+	})
+
+	t.Run("size priority beats width/height but invalid width is still rejected", func(t *testing.T) {
+		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":  "seedance-720p-c47",
+				"prompt": "validate width even with size",
+				"size":   "16:9",
+				"width":  0,
+			},
+		})
+		require.ErrorContains(t, err, "width must be a positive integer")
+	})
+
+	t.Run("video-only reference auto-infers image2video and text2video rejects video", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":           "seedance-720p-c47",
+				"prompt":          "video reference only",
+				"metadata.videos": "https://cdn.example/ref.mp4",
+			},
+		})
+		require.NoError(t, err)
+		meta := decodePluginMap(t, value)["body"].(map[string]any)["metadata"].(map[string]any)
+		assert.Equal(t, "image2video", meta["mode_type"])
+		assert.Equal(t, []any{"https://cdn.example/ref.mp4"}, meta["videos"])
+
+		_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":              "seedance-720p-c47",
+				"prompt":             "invalid text2video with video",
+				"metadata.mode_type": "text2video",
+				"metadata.videos":    "https://cdn.example/ref.mp4",
+			},
+		})
+		require.ErrorContains(t, err, "text2video does not accept reference images, videos or audios")
+	})
+
+	t.Run("prompt over 15000 chars rejected", func(t *testing.T) {
+		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":  "seedance-720p-c47",
+				"prompt": strings.Repeat("a", 15001),
+			},
+		})
+		require.ErrorContains(t, err, "prompt must be at most 15000 characters")
+	})
+
+	t.Run("top-level image precedes metadata.images", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"baseUrl":       "https://api.video.aistarslab.com/openai",
+			"apiKey":        "secret",
+			"upstreamModel": "47:seedance-2.0",
+			"requestBody": map[string]any{
+				"model":           "seedance-720p-c47",
+				"prompt":          "image order",
+				"image":           "https://cdn.example/1.png",
+				"metadata.images": []string{"https://cdn.example/2.png", "https://cdn.example/3.png"},
+			},
+		})
+		require.NoError(t, err)
+		meta := decodePluginMap(t, value)["body"].(map[string]any)["metadata"].(map[string]any)
+		assert.Equal(t, []any{"https://cdn.example/1.png", "https://cdn.example/2.png", "https://cdn.example/3.png"}, meta["images"])
+	})
 }
 
 func compileAistarsLabPlugin(t *testing.T) *jsplugin.LoadedPlugin {

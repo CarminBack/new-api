@@ -73,7 +73,7 @@ export const meta = {
       const caps = SYNCED_MODELS[model];
       result[model] = {
         requestFormat: "unified_video_v1",
-        maxPromptChars: 2000,
+        maxPromptChars: 15000,
         resolutions: [caps.resolution],
         ratios: caps.ratios,
         minSeconds: caps.minSeconds,
@@ -85,8 +85,8 @@ export const meta = {
       };
       if (caps.secondsSteps) result[model].secondsSteps = caps.secondsSteps;
       result[model].modes = caps.modes;
-      if (!caps.modes.includes("text2video"))
-        result[model].requiredImages = caps.modes.includes("image2video") || caps.modes.includes("first-frame-to-video") ? 1 : 2;
+      if (!caps.modes.includes("text2video") && !caps.modes.includes("image2video"))
+        result[model].requiredImages = caps.modes.includes("first-frame-to-video") ? 1 : 2;
       for (const key of ["minSeconds", "maxSeconds", "ratios"]) if (result[model][key] === undefined) delete result[model][key];
       return result;
     }
@@ -110,7 +110,7 @@ export const meta = {
     }
     result[model] = {
       requestFormat: "unified_video_v1",
-      maxPromptChars: 2000,
+      maxPromptChars: 15000,
       resolutions: [caps.resolution],
       ratios: caps.ratios,
       minSeconds: caps.minSeconds,
@@ -135,16 +135,95 @@ export const meta = {
 
 // Keep aligned with relay/common.MaxTaskDurationSeconds.
 const MAX_SECONDS = 3600;
+const MAX_PROMPT_CHARS = 15000;
 
 function trimmed(value) {
-  return String(value || "").trim();
+  return value === undefined || value === null ? "" : String(value).trim();
 }
 
-function integer(value, fallback) {
-  if (value === undefined || value === null || value === "") return fallback;
+function isBlank(value) {
+  return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+}
+
+function integer(value, fallback, fieldName) {
+  if (isBlank(value)) return fallback;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed)) throw new Error("seconds must be a positive integer");
+  if (!Number.isInteger(parsed)) throw new Error((fieldName || "seconds") + " must be a positive integer");
   return parsed;
+}
+
+function positiveInteger(value, fieldName) {
+  const parsed = integer(value, null, fieldName);
+  if (parsed === null || parsed <= 0) throw new Error(fieldName + " must be a positive integer");
+  return parsed;
+}
+
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
+
+function ratioFromDimensions(width, height, allowedRatios) {
+  const divisor = gcd(width, height);
+  const exact = String(width / divisor) + ":" + String(height / divisor);
+  if (!Array.isArray(allowedRatios) || !allowedRatios.length || allowedRatios.includes(exact)) return exact;
+  const target = width / height;
+  let best = "";
+  let bestDiff = Infinity;
+  for (const ratio of allowedRatios) {
+    const parts = String(ratio).split(":").map(Number);
+    if (parts.length !== 2 || !parts[0] || !parts[1]) continue;
+    const candidate = parts[0] / parts[1];
+    const diff = Math.abs(target - candidate) / candidate;
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = ratio;
+    }
+  }
+  return best && bestDiff <= 0.03 ? best : exact;
+}
+
+function normalizeSizeValue(raw, allowedRatios) {
+  const value = trimmed(raw);
+  if (!value) return "";
+  const dims = value.match(/^([1-9][0-9]*)\s*[xX*×]\s*([1-9][0-9]*)$/);
+  if (dims) return ratioFromDimensions(Number(dims[1]), Number(dims[2]), allowedRatios);
+  return value;
+}
+
+function pickMetadataString(source, req, key) {
+  if (!isBlank(source[key])) return trimmed(source[key]);
+  const dotted = req["metadata." + key];
+  if (!isBlank(dotted)) return trimmed(dotted);
+  return "";
+}
+
+function normalizeMediaList(value, fieldName) {
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") return trimmed(value) ? [value] : [];
+  if (typeof value === "object" && value.__fileRef) return [value];
+  throw new Error(fieldName + " must be a string or array");
+}
+
+function pickMetadataMedia(source, req, key) {
+  const nested = source[key];
+  if (Array.isArray(nested)) return nested;
+  if (!isBlank(nested)) return normalizeMediaList(nested, "metadata." + key);
+  const dotted = req["metadata." + key];
+  if (Array.isArray(dotted)) return dotted;
+  if (!isBlank(dotted)) return normalizeMediaList(dotted, "metadata." + key);
+  return [];
+}
+
+function hasProvidedMetadataMedia(source, req, key) {
+  return source[key] !== undefined || req["metadata." + key] !== undefined;
 }
 
 function uniqueURLs(values, kind) {
@@ -199,6 +278,9 @@ function normalizeMetadata(req) {
       }) ||
       ["images", "videos", "audios", "content"].some(function (key) {
         return source[key] !== undefined;
+      }) ||
+      ["images", "videos", "audios"].some(function (key) {
+        return hasProvidedMetadataMedia(source, req, key);
       })
     ) {
       throw new Error("references cannot be combined with legacy reference media");
@@ -239,14 +321,31 @@ function normalizeMetadata(req) {
     }
   }
   const contentMedia = mediaFromContent(source);
-  const images = uniqueURLs([req.image].concat(req.images || [], source.images || [], contentMedia.images, referenceMedia.images), "image");
-  const videos = uniqueURLs([].concat(req.videos || [], source.videos || [], contentMedia.videos, referenceMedia.videos), "video");
-  const audios = uniqueURLs([].concat(req.audios || [], source.audios || [], contentMedia.audios, referenceMedia.audios), "audio");
+  const metaImages = pickMetadataMedia(source, req, "images");
+  const metaVideos = pickMetadataMedia(source, req, "videos");
+  const metaAudios = pickMetadataMedia(source, req, "audios");
+  const images = uniqueURLs(
+    normalizeMediaList(req.image, "image").concat(
+      normalizeMediaList(req.images, "images"),
+      metaImages,
+      contentMedia.images,
+      referenceMedia.images,
+    ),
+    "image",
+  );
+  const videos = uniqueURLs(
+    normalizeMediaList(req.videos, "videos").concat(metaVideos, contentMedia.videos, referenceMedia.videos),
+    "video",
+  );
+  const audios = uniqueURLs(
+    normalizeMediaList(req.audios, "audios").concat(metaAudios, contentMedia.audios, referenceMedia.audios),
+    "audio",
+  );
   return {
-    resolution: trimmed(req.resolution) || trimmed(source.resolution),
-    size: trimmed(source.size),
+    resolution: trimmed(req.resolution) || pickMetadataString(source, req, "resolution"),
+    size: pickMetadataString(source, req, "size"),
     ratio: trimmed(source.ratio),
-    mode_type: referenceMode || trimmed(req.mode_type) || trimmed(source.mode_type),
+    mode_type: referenceMode || trimmed(req.mode_type) || pickMetadataString(source, req, "mode_type"),
     images: images,
     videos: videos,
     audios: audios,
@@ -296,29 +395,47 @@ function normalizedRequest(req, upstreamModel, publicModel) {
   const model = trimmed(upstreamModel || req.model);
   if (!model) throw new Error("model is required");
   const prompt = trimmed(req.prompt);
-  const n = integer(req.n, 1);
+  const n = integer(req.n, 1, "n");
   if (n !== 1) throw new Error("only n=1 is supported");
+  const width = isBlank(req.width) ? null : positiveInteger(req.width, "width");
+  const height = isBlank(req.height) ? null : positiveInteger(req.height, "height");
   const metadata = normalizeMetadata(req);
   const capability = SYNCED_MODELS[publicModel] || SYNCED_MODELS[req.model] || SYNCED_MODELS[model] || staticCapability(model) || staticCapability(req.model);
-  if (req.seconds !== undefined && req.duration !== undefined && integer(req.seconds) !== integer(req.duration))
-    throw new Error("duration and seconds must match");
-  let seconds = integer(req.seconds !== undefined ? req.seconds : req.duration, capability && capability.minSeconds ? capability.minSeconds : 4);
+  let defaultSeconds = 4;
+  if (capability && capability.secondsSteps && capability.secondsSteps.length) {
+    defaultSeconds = capability.secondsSteps.includes(4) ? 4 : capability.secondsSteps[0];
+  } else if (capability && capability.minSeconds && capability.minSeconds > defaultSeconds) {
+    defaultSeconds = capability.minSeconds;
+  }
+  const hasSeconds = !isBlank(req.seconds);
+  const hasDuration = !isBlank(req.duration);
+  let seconds = hasSeconds
+    ? positiveInteger(req.seconds, "seconds")
+    : hasDuration
+      ? positiveInteger(req.duration, "duration")
+      : defaultSeconds;
   if (seconds <= 0 || seconds > MAX_SECONDS) throw new Error("seconds must be between 1 and " + MAX_SECONDS);
+  const hasAnyReference = metadata.images.length > 0 || metadata.videos.length > 0 || metadata.audios.length > 0;
   let mode = metadata.mode_type;
-  if (!mode) mode = metadata.images.length ? "image2video" : "text2video";
-  if (
-    capability &&
-    capability.strict &&
-    mode === "image2video" &&
-    !capability.modes.includes(mode) &&
-    metadata.images.length === 1 &&
-    capability.modes.includes("first-frame-to-video")
-  )
-    mode = "first-frame-to-video";
+  if (!mode) mode = hasAnyReference ? "image2video" : "text2video";
+  if (capability && capability.strict && mode === "image2video" && !capability.modes.includes(mode)) {
+    if (metadata.images.length === 1 && !metadata.videos.length && !metadata.audios.length && capability.modes.includes("first-frame-to-video")) {
+      mode = "first-frame-to-video";
+    } else if (metadata.images.length === 2 && !metadata.videos.length && !metadata.audios.length && capability.modes.includes("frames2video")) {
+      mode = "frames2video";
+    }
+  }
   let resolution = metadata.resolution;
   if (!resolution && capability) resolution = capability.resolution;
-  if (/^4k$/i.test(resolution)) resolution = "4K";
-  let size = trimmed(req.size) || metadata.size || metadata.ratio || "16:9";
+  if (/^[24]k$/i.test(resolution)) resolution = resolution.toUpperCase();
+  const allowedRatios = capability && capability.ratios ? capability.ratios : null;
+  let size = normalizeSizeValue(req.size, allowedRatios) || normalizeSizeValue(metadata.size, allowedRatios) || normalizeSizeValue(metadata.ratio, allowedRatios);
+  if (!size && width !== null && height !== null) {
+    size = ratioFromDimensions(width, height, allowedRatios);
+  }
+  if (!size) {
+    size = allowedRatios && allowedRatios.length && !allowedRatios.includes("16:9") ? allowedRatios[0] : "16:9";
+  }
   let standardRatio = "";
   for (const key of ["aspect_ratio", "ratio"]) {
     if (req[key] === undefined) continue;
@@ -329,17 +446,21 @@ function normalizedRequest(req, upstreamModel, publicModel) {
     standardRatio = ratio;
   }
   if (standardRatio) {
-    for (const value of [trimmed(req.size), metadata.size, metadata.ratio]) {
+    for (const value of [normalizeSizeValue(req.size, allowedRatios), normalizeSizeValue(metadata.size, allowedRatios), normalizeSizeValue(metadata.ratio, allowedRatios)]) {
       if (value && value !== standardRatio) throw new Error("size and aspect_ratio must match");
     }
     size = standardRatio;
   }
 
   if (capability && capability.strict) {
-    if (capability.secondsSteps && !capability.secondsSteps.includes(seconds)) {
-      throw new Error("seconds must be one of " + capability.secondsSteps.join(", ") + " for model " + req.model);
-    }
-    if (seconds < capability.minSeconds || seconds > capability.maxSeconds) {
+    if (capability.secondsSteps && capability.secondsSteps.length) {
+      if (!capability.secondsSteps.includes(seconds)) {
+        throw new Error("seconds must be one of " + capability.secondsSteps.join(", ") + " for model " + req.model);
+      }
+    } else if (
+      (capability.minSeconds !== undefined && seconds < capability.minSeconds) ||
+      (capability.maxSeconds !== undefined && seconds > capability.maxSeconds)
+    ) {
       throw new Error("seconds must be between " + capability.minSeconds + " and " + capability.maxSeconds + " for model " + req.model);
     }
     if (metadata.images.length > capability.maxImages || metadata.videos.length > capability.maxVideos || metadata.audios.length > capability.maxAudios) {
@@ -351,13 +472,14 @@ function normalizedRequest(req, upstreamModel, publicModel) {
       throw new Error("resolution is not supported by the selected model");
     }
   }
-  if (mode === "text2video" && metadata.images.length) throw new Error("text2video does not accept reference images");
-  if (mode === "image2video" && !metadata.images.length) throw new Error("image2video requires at least one image");
-  if (mode === "first-frame-to-video" && metadata.images.length !== 1) throw new Error("first-frame-to-video requires exactly one image");
+  if (mode === "text2video" && hasAnyReference) throw new Error("text2video does not accept reference images, videos or audios");
+  if (mode === "image2video" && !hasAnyReference) throw new Error("image2video requires at least one reference image, video or audio");
+  if (mode === "first-frame-to-video" && (metadata.images.length !== 1 || metadata.videos.length || metadata.audios.length))
+    throw new Error("first-frame-to-video requires exactly one image and no reference videos or audios");
   if (mode === "frames2video" && metadata.images.length !== 2) throw new Error("frames2video requires exactly two images in first/last order");
-  if ([...prompt].length > 2000) throw new Error("prompt must be at most 2000 characters");
+  if ([...prompt].length > MAX_PROMPT_CHARS) throw new Error("prompt must be at most " + MAX_PROMPT_CHARS + " characters");
 
-  return {
+  const body = {
     model: model,
     prompt: prompt,
     seconds: String(seconds),
@@ -371,6 +493,8 @@ function normalizedRequest(req, upstreamModel, publicModel) {
       audios: metadata.audios,
     },
   };
+  if (resolution) body.resolution = resolution;
+  return body;
 }
 
 function providerVideosURL(baseURL) {
@@ -555,32 +679,60 @@ export const protocols = {
       } else {
         req = {};
         const fields = ctx.body.fields || {};
+        const listFieldNames = new Set(["images", "videos", "audios", "metadata.images", "metadata.videos", "metadata.audios"]);
         const first = function (name) {
           const values = fields[name] || [];
           if (values.length > 1) throw new Error(name + " must be provided once");
           return values[0];
         };
-        for (const name of Object.keys(fields)) req[name] = first(name);
-        if (req.metadata !== undefined) {
-          try {
-            req.metadata = JSON.parse(req.metadata);
-          } catch {
-            throw new Error("metadata must be a JSON object string");
+        for (const name of Object.keys(fields)) {
+          const values = fields[name] || [];
+          if (listFieldNames.has(name)) {
+            if (values.length === 1 && trimmed(values[0]).startsWith("[")) {
+              try {
+                const parsed = JSON.parse(values[0]);
+                if (!Array.isArray(parsed)) throw new Error();
+                req[name] = parsed;
+              } catch {
+                throw new Error(name + " must be a URL string or JSON array string");
+              }
+            } else if (values.length > 1) {
+              req[name] = values;
+            } else {
+              req[name] = values[0];
+            }
+          } else {
+            req[name] = first(name);
           }
-          if (!req.metadata || typeof req.metadata !== "object" || Array.isArray(req.metadata)) {
-            throw new Error("metadata must be a JSON object string");
+        }
+        if (req.metadata !== undefined) {
+          if (isBlank(req.metadata)) {
+            delete req.metadata;
+          } else {
+            try {
+              req.metadata = JSON.parse(req.metadata);
+            } catch {
+              throw new Error("metadata must be a JSON object string");
+            }
+            if (!req.metadata || typeof req.metadata !== "object" || Array.isArray(req.metadata)) {
+              throw new Error("metadata must be a JSON object string");
+            }
           }
         }
         if (req.references !== undefined) {
-          try {
-            req.references = JSON.parse(req.references);
-          } catch {
-            throw new Error("references must be a JSON array string");
+          if (isBlank(req.references)) {
+            delete req.references;
+          } else {
+            try {
+              req.references = JSON.parse(req.references);
+            } catch {
+              throw new Error("references must be a JSON array string");
+            }
           }
         }
-        if (req.seconds !== undefined) req.seconds = Number(req.seconds);
-        if (req.duration !== undefined) req.duration = Number(req.duration);
-        if (req.n !== undefined) req.n = Number(req.n);
+        for (const numField of ["seconds", "duration", "n", "width", "height"]) {
+          if (!isBlank(req[numField])) req[numField] = Number(req[numField]);
+        }
         const files = ctx.body.files || [];
         if (files.length > 1) throw new Error("input_reference must be provided once");
         if (files.length === 1) {

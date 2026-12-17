@@ -60,8 +60,8 @@ func buildAistarsLabSyncedPlugin(models []AistarsLabSeedanceModel) (*model.TaskP
 		}
 		if len(steps) > 0 {
 			for _, value := range steps {
-				if (minSec != nil && value < *minSec) || (maxSec != nil && value > *maxSec) {
-					return nil, nil, fmt.Errorf("模型 %s 的时长选项与范围冲突", item.PublicModel)
+				if value < 1 || value > constant.MaxTaskDurationSeconds {
+					return nil, nil, fmt.Errorf("模型 %s 的上游时长参数无效", item.PublicModel)
 				}
 			}
 			slices.Sort(steps)
