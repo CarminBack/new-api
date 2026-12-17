@@ -341,7 +341,7 @@ func setupAistarsLabSyncDatabase(t *testing.T, dialect string) *gorm.DB {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	for _, table := range []any{&model.Option{}, &model.Channel{}, &model.Ability{}, &model.TaskPlugin{}} {
+	for _, table := range []any{&model.Option{}, &model.Channel{}, &model.Ability{}, &model.TaskPlugin{}, &model.Model{}, &model.Vendor{}} {
 		require.False(t, db.Migrator().HasTable(table), "use an empty isolated database; existing tables must never be modified")
 	}
 	versionQuery := "SELECT VERSION()"
@@ -370,7 +370,7 @@ func setupAistarsLabSyncDatabase(t *testing.T, dialect string) *gorm.DB {
 		common.SetMainDatabaseType(common.DatabaseTypePostgreSQL)
 	}
 	t.Cleanup(func() {
-		for _, table := range []any{&model.Ability{}, &model.Channel{}, &model.Option{}, &model.TaskPlugin{}} {
+		for _, table := range []any{&model.Ability{}, &model.Channel{}, &model.Option{}, &model.TaskPlugin{}, &model.Model{}, &model.Vendor{}} {
 			require.NoError(t, db.Migrator().DropTable(table))
 		}
 		model.DB, common.MemoryCacheEnabled = oldDB, oldCache
@@ -383,7 +383,7 @@ func setupAistarsLabSyncDatabase(t *testing.T, dialect string) *gorm.DB {
 		model.InvalidatePricingCache()
 	})
 	for range 2 {
-		require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Ability{}, &model.TaskPlugin{}))
+		require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Ability{}, &model.TaskPlugin{}, &model.Model{}, &model.Vendor{}))
 	}
 
 	return db
@@ -468,4 +468,116 @@ func newAistarsLabQuality(quality, pricingType string, credits float64) aistarsL
 	item.Pricing.Credits = common.GetPointer(credits)
 	item.Pricing.InputVideoMultiplier = common.GetPointer(1.5)
 	return item
+}
+
+func TestAistarsLabSyncPersistsModelMetadataAndLimits(t *testing.T) {
+	db := setupAistarsLabSyncDatabase(t, "sqlite")
+	require.NoError(t, db.Create(&model.Vendor{Id: 14, Name: "阿里巴巴", Icon: "Qwen.Color", Status: 1}).Error)
+	require.NoError(t, db.Create(&model.Vendor{Id: 17, Name: "即梦", Icon: "Jimeng.Color", Status: 1}).Error)
+	setting := `{"task_plugin_key":"aistarslab"}`
+	channel := &model.Channel{Id: 17, Type: 61, Setting: &setting, Key: "fixture", Name: "video-aistarslab", Status: common.ChannelStatusEnabled, Group: "default", Models: ""}
+	require.NoError(t, channel.Insert())
+
+	min4, max45 := 4, 45
+	videoMax := 0
+	configs := []aistarsLabVideoConfig{
+		{
+			Channel: "62",
+			Title:   "【特价】阿里HappyWan上新",
+			Models: []aistarsLabConfigModel{
+				{
+					Model:          "happywan-per",
+					Label:          "HappyWan（按条）",
+					Modes:          []string{"text2video", "image2video"},
+					AspectRatios:   []string{"16:9", "9:16"},
+					Duration:       aistarsLabDuration{Min: &min4, Max: &max45},
+					InputImagesMax: common.GetPointer(50),
+					InputVideosMax: &videoMax,
+					InputAudiosMax: common.GetPointer(10),
+					Qualities:      []aistarsLabQuality{newAistarsLabQuality("720p", "fixed_total", 920)},
+				},
+			},
+		},
+		{
+			Channel: "73",
+			Title:   "【特价】Muse Video",
+			Models: []aistarsLabConfigModel{
+				{
+					Model:          "muse-video",
+					Label:          "Muse Video",
+					Modes:          []string{"text2video", "image2video"},
+					AspectRatios:   []string{"16:9", "9:16"},
+					Duration:       aistarsLabDuration{Options: []int{5, 8, 10, 20}},
+					InputImagesMax: common.GetPointer(4),
+					InputVideosMax: common.GetPointer(0),
+					InputAudiosMax: common.GetPointer(0),
+					Qualities:      []aistarsLabQuality{newAistarsLabQuality("720p", "per_second", 8)},
+				},
+			},
+		},
+	}
+	t.Setenv("AISTARSLAB_API_KEY", "fixture")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		var resp aistarsLabConfigResponse
+		resp.Data.VideoConfig = configs
+		encoded, err := common.Marshal(resp)
+		require.NoError(t, err)
+		_, _ = w.Write(encoded)
+	}))
+	defer server.Close()
+
+	req := AistarsLabSyncRequest{DryRun: true, ChannelID: 17, ConfigURL: server.URL, CreditRate: 100, MarkupRate: 1.3}
+	preview, err := SyncAistarsLabConfig(t.Context(), req)
+	require.NoError(t, err)
+	require.Len(t, preview.MetadataChanges, 2)
+
+	req.DryRun = false
+	req.PreviewToken = preview.PreviewToken
+	applied, err := SyncAistarsLabConfig(t.Context(), req)
+	require.NoError(t, err)
+	assert.False(t, applied.DryRun)
+
+	var happy model.Model
+	require.NoError(t, db.Where("model_name = ?", "aistarslab-happywan-per-720p-c62").First(&happy).Error)
+	assert.Equal(t, 14, happy.VendorID)
+	assert.Equal(t, "Qwen.Color", happy.Icon)
+	assert.Equal(t, 0, happy.SyncOfficial)
+	assert.Contains(t, happy.Description, "HappyWan（按条） 720p")
+	assert.Contains(t, happy.Description, "画幅：16:9 / 9:16")
+	assert.Contains(t, happy.Description, "时长：4-45秒")
+	assert.Contains(t, happy.Description, "参考上限：最多50图/10音频，不支持视频")
+	assert.Contains(t, happy.Tags, "happywan")
+	assert.Contains(t, happy.Tags, "按条")
+
+	var muse model.Model
+	require.NoError(t, db.Where("model_name = ?", "aistarslab-muse-video-720p-c73").First(&muse).Error)
+	assert.Contains(t, muse.Description, "时长：5/8/10/20秒")
+	assert.Contains(t, muse.Description, "参考上限：最多4图，不支持视频/音频")
+
+	// Second preview with identical config must have zero metadata changes.
+	req.DryRun = true
+	req.PreviewToken = ""
+	preview2, err := SyncAistarsLabConfig(t.Context(), req)
+	require.NoError(t, err)
+	assert.Empty(t, preview2.MetadataChanges)
+
+	// Changing upstream limits must show up in metadata_changes and update in place.
+	newVideoMax := 5
+	configs[0].Models[0].InputVideosMax = &newVideoMax
+	preview3, err := SyncAistarsLabConfig(t.Context(), req)
+	require.NoError(t, err)
+	require.Len(t, preview3.MetadataChanges, 1)
+	assert.Equal(t, "aistarslab-happywan-per-720p-c62", preview3.MetadataChanges[0].Model)
+	assert.Contains(t, preview3.MetadataChanges[0].New, "最多50图/5视频/10音频")
+
+	req.DryRun = false
+	req.PreviewToken = preview3.PreviewToken
+	_, err = SyncAistarsLabConfig(t.Context(), req)
+	require.NoError(t, err)
+
+	var count int64
+	require.NoError(t, db.Model(&model.Model{}).Where("model_name = ?", "aistarslab-happywan-per-720p-c62").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+	require.NoError(t, db.Where("model_name = ?", "aistarslab-happywan-per-720p-c62").First(&happy).Error)
+	assert.Contains(t, happy.Description, "最多50图/5视频/10音频")
 }

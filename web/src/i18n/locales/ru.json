@@ -8006,6 +8006,7 @@
     "Image Mode": "Режим изображений",
     "List Mode": "Режим списка",
     "No generated images on this page": "На этой странице нет сгенерированных изображений",
-    "Only drawing logs with generated images are shown in image mode.": "В режиме изображений отображаются только записи с готовыми изображениями."
+    "Only drawing logs with generated images are shown in image mode.": "В режиме изображений отображаются только записи с готовыми изображениями.",
+    "Model description & limits": "Описание и ограничения модели"
   }
 }

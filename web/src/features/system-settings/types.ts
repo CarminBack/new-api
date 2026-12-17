@@ -520,6 +520,7 @@ export type AistarsLabSyncResult = {
   preview_token: string
   mode_changes: AistarsLabValueChange<string>[]
   capability_changes: AistarsLabValueChange<string>[]
+  metadata_changes?: AistarsLabValueChange<string>[]
   mapping_changes: AistarsLabValueChange<string>[]
 }
 

@@ -56,6 +56,7 @@ type AistarsLabSyncResult struct {
 	PreviousPluginVersion string                       `json:"previous_plugin_version"`
 	PreviewToken          string                       `json:"preview_token"`
 	CapabilityChanges     []AistarsLabExpressionChange `json:"capability_changes"`
+	MetadataChanges       []AistarsLabExpressionChange `json:"metadata_changes"`
 	DryRun                bool                         `json:"dry_run"`
 	ChannelID             int                          `json:"channel_id"`
 	ConfigURL             string                       `json:"config_url"`
@@ -106,9 +107,11 @@ type AistarsLabSeedanceModel struct {
 	InputImagesMax    int      `json:"input_images_max"`
 	InputVideosMax    int      `json:"input_videos_max"`
 	InputAudiosMax    int      `json:"input_audios_max"`
-	DefaultOption     bool     `json:"default_option"`
-	SourceTitle       string   `json:"source_title,omitempty"`
-	SourceDescription string   `json:"source_description,omitempty"`
+	DefaultOption        bool    `json:"default_option"`
+	SourceLabel          string  `json:"source_label,omitempty"`
+	SourceTitle          string  `json:"source_title,omitempty"`
+	SourceDescription    string  `json:"source_description,omitempty"`
+	InputVideoMultiplier float64 `json:"input_video_multiplier,omitempty"`
 }
 
 type aistarsLabConfigResponse struct {
@@ -129,6 +132,7 @@ type aistarsLabVideoConfig struct {
 
 type aistarsLabConfigModel struct {
 	Model          string              `json:"model"`
+	Label          string              `json:"label"`
 	Qualities      []aistarsLabQuality `json:"qualities"`
 	Modes          []string            `json:"modes"`
 	AspectRatios   []string            `json:"aspectRatios"`
@@ -296,15 +300,20 @@ func SyncAistarsLabConfig(ctx context.Context, request AistarsLabSyncRequest) (*
 			}
 		}
 	}
+	modelMetadata, metadataChanges, metadataState, err := buildAistarsLabModelMetadataDiff(models)
+	if err != nil {
+		return nil, err
+	}
+	result.MetadataChanges = metadataChanges
 	result.DryRun = true
-	result.PreviewToken = aistarsLabPreviewToken(result, current.SourceHash, channel.Models, channel.GetModelMapping(), versions)
+	result.PreviewToken = aistarsLabPreviewToken(result, current.SourceHash, channel.Models, channel.GetModelMapping(), versions, metadataState)
 	if request.DryRun {
 		return result, nil
 	}
 	if request.PreviewToken == "" || request.PreviewToken != result.PreviewToken {
 		return nil, fmt.Errorf("上游或本地配置已变化，请重新预览后再应用")
 	}
-	if err := applyAistarsLabCapabilitySync(request, result, channel, plugin, current.SourceHash, versions); err != nil {
+	if err := applyAistarsLabCapabilitySync(request, result, channel, plugin, current.SourceHash, versions, modelMetadata); err != nil {
 		return nil, err
 	}
 	result.DryRun = false
@@ -423,7 +432,7 @@ func flattenAistarsLabSeedanceModels(configs []aistarsLabVideoConfig, creditRate
 					AspectRatios: append([]string(nil), configModel.AspectRatios...), DurationMin: configModel.Duration.Min,
 					DurationMax: configModel.Duration.Max, DurationOptions: append([]int(nil), configModel.Duration.Options...), InputImagesMax: aistarsLabInputLimit(configModel.InputImagesMax),
 					InputVideosMax: aistarsLabInputLimit(configModel.InputVideosMax), InputAudiosMax: aistarsLabInputLimit(configModel.InputAudiosMax),
-					DefaultOption: videoConfig.DefaultOption, SourceTitle: videoConfig.Title, SourceDescription: videoConfig.Description,
+					DefaultOption: videoConfig.DefaultOption, SourceLabel: strings.TrimSpace(configModel.Label), SourceTitle: videoConfig.Title, SourceDescription: videoConfig.Description, InputVideoMultiplier: multiplier,
 				}
 				if existing, ok := byAlias[alias]; ok && existing.DefaultOption && !item.DefaultOption {
 					continue

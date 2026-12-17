@@ -21,6 +21,7 @@ type AistarsLabChannelSync struct {
 	Plugin                  *TaskPlugin
 	Pricing                 map[string]PricingValues
 	ExpectedPricingVersions map[string]string
+	ModelMetadata           []Model
 	MarkupRate              string
 	// Empty preserves the legacy AistarsLab option key.
 	SettingsOptionKey string
@@ -137,6 +138,48 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 		if err := channel.UpdateAbilities(tx); err != nil {
 			return err
 		}
+		if len(sync.ModelMetadata) > 0 && tx.Migrator().HasTable(&Model{}) {
+			now := common.GetTimestamp()
+			for _, meta := range sync.ModelMetadata {
+				var existing Model
+				err := lockForUpdate(tx).Where("model_name = ?", meta.ModelName).First(&existing).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					if err := tx.Model(&Model{}).Create(map[string]any{
+						"model_name":    meta.ModelName,
+						"description":   meta.Description,
+						"icon":          meta.Icon,
+						"tags":          meta.Tags,
+						"vendor_id":     meta.VendorID,
+						"status":        1,
+						"sync_official": 0,
+						"name_rule":     NameRuleExact,
+						"created_time":  now,
+						"updated_time":  now,
+					}).Error; err != nil {
+						return err
+					}
+				} else if err != nil {
+					return err
+				} else {
+					updates := map[string]any{
+						"description":   meta.Description,
+						"tags":          meta.Tags,
+						"sync_official": 0,
+						"status":        1,
+						"updated_time":  now,
+					}
+					if meta.Icon != "" {
+						updates["icon"] = meta.Icon
+					}
+					if meta.VendorID > 0 {
+						updates["vendor_id"] = meta.VendorID
+					}
+					if err := tx.Model(&existing).Updates(updates).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
 		option := Option{Key: optionKey}
 		if err := tx.FirstOrCreate(&option, Option{Key: option.Key}).Error; err != nil {
 			return err
@@ -148,6 +191,9 @@ func ApplyAistarsLabChannelSync(sync AistarsLabChannelSync) error {
 	}
 	if err := updateOptionMap(optionKey, sync.MarkupRate); err != nil {
 		return err
+	}
+	if len(sync.ModelMetadata) > 0 {
+		BumpSyncTopic(SyncTopicModels)
 	}
 	if yeepayBackup != "" {
 		if err := updateOptionMap("YeepaySyncBackup", yeepayBackup); err != nil {

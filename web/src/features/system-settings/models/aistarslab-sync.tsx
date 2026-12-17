@@ -215,6 +215,13 @@ export function AistarsLabSync(props: { yeepay?: boolean }) {
         oldValue: capabilityValue(item.old),
         newValue: capabilityValue(item.new),
       })),
+      ...(result.metadata_changes ?? []).map((item) => ({
+        key: `metadata-${item.model}`,
+        type: t('Model description & limits'),
+        model: item.model,
+        oldValue: value(item.old),
+        newValue: value(item.new),
+      })),
       ...(result.added_models ?? []).map((model) => ({
         key: `added-${model}`,
         type: t('Added models'),

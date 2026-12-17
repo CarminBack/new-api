@@ -135,12 +135,254 @@ func aistarsLabCapabilitiesText(caps *jsplugin.VideoCapabilities) string {
 	return string(data)
 }
 
-func aistarsLabPreviewToken(result *AistarsLabSyncResult, sourceHash, channelModels, channelMapping string, versions map[string]string) string {
-	encoded, _ := common.Marshal([]any{result, sourceHash, channelModels, channelMapping, versions})
+func aistarsLabPreviewToken(result *AistarsLabSyncResult, sourceHash, channelModels, channelMapping string, versions map[string]string, metadataState map[string]string) string {
+	encoded, _ := common.Marshal([]any{result, sourceHash, channelModels, channelMapping, versions, metadataState})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-func applyAistarsLabCapabilitySync(request AistarsLabSyncRequest, result *AistarsLabSyncResult, channel *model.Channel, plugin *model.TaskPlugin, expectedHash string, versions map[string]string) error {
+func aistarsLabModeLabel(mode string) string {
+	switch mode {
+	case "text2video":
+		return "文生视频"
+	case "image2video":
+		return "全能参考"
+	case "first-frame-to-video":
+		return "首帧生视频"
+	case "frames2video":
+		return "首尾帧生视频"
+	default:
+		return mode
+	}
+}
+
+func aistarsLabModelFamilyAndVendor(item AistarsLabSeedanceModel) (familyTag, vendorName, fallbackIcon string) {
+	raw := strings.ToLower(item.UpstreamModel)
+	if idx := strings.Index(raw, ":"); idx >= 0 {
+		raw = raw[idx+1:]
+	}
+	switch {
+	case strings.HasPrefix(raw, "seedance"):
+		return "seedance", "即梦", "Jimeng.Color"
+	case strings.HasPrefix(raw, "happywan"):
+		return "happywan", "阿里巴巴", "Qwen.Color"
+	case strings.HasPrefix(raw, "wan"):
+		return "wan", "阿里巴巴", "Qwen.Color"
+	case strings.HasPrefix(raw, "kling"):
+		return "kling", "快手", "Kling.Color"
+	case strings.HasPrefix(raw, "minimax"):
+		return "minimax", "MiniMax", "Minimax.Color"
+	case strings.HasPrefix(raw, "grok"):
+		return "grok", "xAI", "XAI"
+	case strings.HasPrefix(raw, "gemini"):
+		return "gemini", "Google", "Gemini.Color"
+	case strings.HasPrefix(raw, "muse"):
+		return "muse", "", "Jimeng.Color"
+	case strings.HasPrefix(raw, "pixverse"):
+		return "pixverse", "", "Jimeng.Color"
+	case strings.HasPrefix(raw, "magi"):
+		return "magi", "", "Jimeng.Color"
+	default:
+		return "aistarslab", "", "Jimeng.Color"
+	}
+}
+
+func formatAistarsLabModelDescription(item AistarsLabSeedanceModel) string {
+	label := strings.TrimSpace(item.SourceLabel)
+	if label == "" {
+		raw := strings.TrimSpace(item.UpstreamModel)
+		if idx := strings.Index(raw, ":"); idx >= 0 {
+			raw = raw[idx+1:]
+		}
+		label = raw
+	}
+	resolution := item.Quality
+	if resolution == "4k" || resolution == "2k" {
+		resolution = strings.ToUpper(resolution)
+	}
+	header := fmt.Sprintf("%s %s（线路 %s）", label, resolution, item.Channel)
+	if title := strings.TrimSpace(item.SourceTitle); title != "" {
+		header = fmt.Sprintf("%s %s（%s，线路 %s）", label, resolution, title, item.Channel)
+	}
+
+	var parts []string
+	if len(item.Modes) > 0 {
+		modeLabels := make([]string, 0, len(item.Modes))
+		for _, m := range item.Modes {
+			lbl := aistarsLabModeLabel(m)
+			if !slices.Contains(modeLabels, lbl) {
+				modeLabels = append(modeLabels, lbl)
+			}
+		}
+		parts = append(parts, "支持"+strings.Join(modeLabels, "、"))
+	}
+
+	billing := "按秒计费"
+	if item.BillingUnit == "per_item" {
+		billing = "按条计费"
+	}
+	if item.InputVideosMax > 0 && item.InputVideoMultiplier > 1 {
+		billing += fmt.Sprintf("（参考视频 %sx）", strconv.FormatFloat(item.InputVideoMultiplier, 'f', -1, 64))
+	}
+	parts = append(parts, billing)
+
+	if len(item.AspectRatios) > 0 {
+		parts = append(parts, "画幅："+strings.Join(item.AspectRatios, " / "))
+	}
+
+	if len(item.DurationOptions) > 0 {
+		opts := slices.Clone(item.DurationOptions)
+		slices.Sort(opts)
+		opts = slices.Compact(opts)
+		strOpts := make([]string, 0, len(opts))
+		for _, v := range opts {
+			strOpts = append(strOpts, strconv.Itoa(v))
+		}
+		parts = append(parts, "时长："+strings.Join(strOpts, "/")+"秒")
+	} else if item.DurationMin != nil && item.DurationMax != nil {
+		if *item.DurationMin == *item.DurationMax {
+			parts = append(parts, fmt.Sprintf("时长：%d秒", *item.DurationMin))
+		} else {
+			parts = append(parts, fmt.Sprintf("时长：%d-%d秒", *item.DurationMin, *item.DurationMax))
+		}
+	}
+
+	var supportedInputs, unsupportedInputs []string
+	for _, spec := range []struct {
+		max  int
+		unit string
+		name string
+	}{
+		{item.InputImagesMax, "图", "图片"},
+		{item.InputVideosMax, "视频", "视频"},
+		{item.InputAudiosMax, "音频", "音频"},
+	} {
+		if spec.max > 0 {
+			supportedInputs = append(supportedInputs, fmt.Sprintf("%d%s", spec.max, spec.unit))
+		} else if spec.max == 0 {
+			unsupportedInputs = append(unsupportedInputs, spec.name)
+		}
+	}
+	if len(supportedInputs) > 0 {
+		limitText := "参考上限：最多" + strings.Join(supportedInputs, "/")
+		if len(unsupportedInputs) > 0 {
+			limitText += "，不支持" + strings.Join(unsupportedInputs, "/")
+		}
+		parts = append(parts, limitText)
+	} else if len(unsupportedInputs) > 0 {
+		parts = append(parts, "参考上限：不支持参考素材")
+	}
+
+	return header + "。" + strings.Join(parts, "；") + "。"
+}
+
+func formatAistarsLabModelTags(item AistarsLabSeedanceModel, familyTag string) string {
+	tags := []string{"video"}
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t != "" && !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	add(familyTag)
+	if item.BillingUnit == "per_item" {
+		add("按条")
+	} else {
+		add("按秒")
+	}
+	res := item.Quality
+	if res == "4k" || res == "2k" {
+		res = strings.ToUpper(res)
+	}
+	add(res)
+	if slices.Contains(item.Modes, "frames2video") {
+		add("首尾帧")
+	}
+	lowerName := strings.ToLower(item.PublicModel)
+	if strings.Contains(lowerName, "-fast") {
+		add("fast")
+	}
+	if strings.Contains(lowerName, "-flash") {
+		add("flash")
+	}
+	joined := strings.Join(tags, ",")
+	if len(joined) > 255 {
+		joined = joined[:255]
+	}
+	return joined
+}
+
+func buildAistarsLabModelMetadataDiff(models []AistarsLabSeedanceModel) ([]model.Model, []AistarsLabExpressionChange, map[string]string, error) {
+	existingByName := map[string]*model.Model{}
+	vendors := map[string]*model.Vendor{}
+	if model.DB != nil && model.DB.Migrator().HasTable(&model.Model{}) {
+		var rows []*model.Model
+		names := make([]string, 0, len(models))
+		for _, item := range models {
+			names = append(names, item.PublicModel)
+		}
+		if len(names) > 0 {
+			if err := model.DB.Where("model_name IN ?", names).Find(&rows).Error; err != nil {
+				return nil, nil, nil, err
+			}
+			for _, r := range rows {
+				existingByName[r.ModelName] = r
+			}
+		}
+	}
+	if model.DB != nil && model.DB.Migrator().HasTable(&model.Vendor{}) {
+		var vendorRows []*model.Vendor
+		if err := model.DB.Find(&vendorRows).Error; err != nil {
+			return nil, nil, nil, err
+		}
+		for _, v := range vendorRows {
+			vendors[v.Name] = v
+		}
+	}
+
+	desired := make([]model.Model, 0, len(models))
+	changes := make([]AistarsLabExpressionChange, 0)
+	state := make(map[string]string, len(models))
+	for _, item := range models {
+		familyTag, vendorName, fallbackIcon := aistarsLabModelFamilyAndVendor(item)
+		vendorID := 0
+		icon := fallbackIcon
+		if vendorName != "" {
+			if v := model.FindMetadataVendor(vendors, vendorName); v != nil {
+				vendorID = v.Id
+				if strings.TrimSpace(v.Icon) != "" {
+					icon = v.Icon
+				}
+			}
+		}
+		desc := formatAistarsLabModelDescription(item)
+		tags := formatAistarsLabModelTags(item, familyTag)
+		desired = append(desired, model.Model{
+			ModelName:   item.PublicModel,
+			Description: desc,
+			Icon:        icon,
+			Tags:        tags,
+			VendorID:    vendorID,
+			Status:      1,
+		})
+		oldDesc := ""
+		oldTags := ""
+		if ex := existingByName[item.PublicModel]; ex != nil {
+			oldDesc = ex.Description
+			oldTags = ex.Tags
+		}
+		state[item.PublicModel] = oldDesc + "\n" + oldTags
+		if oldDesc != desc || oldTags != tags {
+			changes = append(changes, AistarsLabExpressionChange{
+				Model: item.PublicModel,
+				Old:   oldDesc,
+				New:   desc,
+			})
+		}
+	}
+	return desired, changes, state, nil
+}
+
+func applyAistarsLabCapabilitySync(request AistarsLabSyncRequest, result *AistarsLabSyncResult, channel *model.Channel, plugin *model.TaskPlugin, expectedHash string, versions map[string]string, modelMetadata []model.Model) error {
 	names := filterOutAistarsLabModels(channel.GetModels())
 	mapping := parseAistarsLabStringMap(channel.GetModelMapping())
 	for name := range mapping {
@@ -160,7 +402,7 @@ func applyAistarsLabCapabilitySync(request AistarsLabSyncRequest, result *Aistar
 	if err != nil {
 		return err
 	}
-	if err := model.ApplyAistarsLabChannelSync(model.AistarsLabChannelSync{Channel: channel, ExpectedPluginHash: expectedHash, Models: names, Mapping: string(encoded), Plugin: plugin, Pricing: prices, ExpectedPricingVersions: versions, MarkupRate: strconv.FormatFloat(request.MarkupRate, 'f', -1, 64)}); err != nil {
+	if err := model.ApplyAistarsLabChannelSync(model.AistarsLabChannelSync{Channel: channel, ExpectedPluginHash: expectedHash, Models: names, Mapping: string(encoded), Plugin: plugin, Pricing: prices, ExpectedPricingVersions: versions, ModelMetadata: modelMetadata, MarkupRate: strconv.FormatFloat(request.MarkupRate, 'f', -1, 64)}); err != nil {
 		return err
 	}
 	// The database is authoritative. The controller's existing sync loop publishes

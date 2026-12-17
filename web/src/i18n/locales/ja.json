@@ -8006,6 +8006,7 @@
     "Image Mode": "画像表示モード",
     "List Mode": "リストモード",
     "No generated images on this page": "このページに生成された画像はありません",
-    "Only drawing logs with generated images are shown in image mode.": "画像表示モードでは生成された画像を含む履歴のみ表示されます。"
+    "Only drawing logs with generated images are shown in image mode.": "画像表示モードでは生成された画像を含む履歴のみ表示されます。",
+    "Model description & limits": "モデルの説明と制限"
   }
 }

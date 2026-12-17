@@ -8030,6 +8030,7 @@
     "Image Mode": "Image Mode",
     "List Mode": "List Mode",
     "No generated images on this page": "No generated images on this page",
-    "Only drawing logs with generated images are shown in image mode.": "Only drawing logs with generated images are shown in image mode."
+    "Only drawing logs with generated images are shown in image mode.": "Only drawing logs with generated images are shown in image mode.",
+    "Model description & limits": "Model description & limits"
   }
 }

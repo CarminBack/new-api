@@ -8006,6 +8006,7 @@
     "Image Mode": "Chế độ xem ảnh",
     "List Mode": "Chế độ danh sách",
     "No generated images on this page": "Không có ảnh nào được tạo trên trang này",
-    "Only drawing logs with generated images are shown in image mode.": "Chế độ xem ảnh chỉ hiển thị các nhật ký vẽ có ảnh đã tạo."
+    "Only drawing logs with generated images are shown in image mode.": "Chế độ xem ảnh chỉ hiển thị các nhật ký vẽ có ảnh đã tạo.",
+    "Model description & limits": "Mô tả và giới hạn mô hình"
   }
 }

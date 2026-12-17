@@ -8006,6 +8006,7 @@
     "Image Mode": "檢視圖片模式",
     "List Mode": "列表模式",
     "No generated images on this page": "目前頁面暫無產生的圖片",
-    "Only drawing logs with generated images are shown in image mode.": "檢視圖片模式僅顯示包含產生圖片的繪圖日誌。"
+    "Only drawing logs with generated images are shown in image mode.": "檢視圖片模式僅顯示包含產生圖片的繪圖日誌。",
+    "Model description & limits": "模型描述與限制"
   }
 }
